@@ -1,0 +1,11 @@
+// Source: https://github.com/anthropics/rattle/issues/53
+// Blog bug 1, control. Reported: rightly accepted.
+fn f(n: u8) -> u8 {
+    match n {
+        #[allow(unreachable_patterns)]
+        1 => 1,     // rightly accepted
+        _ => 0,
+    }
+}
+
+fn main() {}

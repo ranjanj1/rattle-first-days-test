@@ -1,0 +1,3 @@
+// Source: https://github.com/anthropics/rattle/issues/144
+// Reported: 'error: expected an expression'. Reporter says .rs and .rt both refuse.
+fn main() { let _c = [#[inline] async || 0]; }         // refused (.rs and .rt)

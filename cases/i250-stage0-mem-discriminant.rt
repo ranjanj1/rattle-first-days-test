@@ -1,0 +1,16 @@
+// Source: https://github.com/anthropics/rattle/issues/250
+// Reported: built with stage0 (reference/stage0/stage0.sh), the program dies with exit status 132 (SIGILL); expected 0. Run by its own workflow step, not by 'rattle mir'.
+#![dialect(Rust)]
+
+use core::mem::discriminant;
+
+enum Shape {
+    Dot,
+    Line(u8),
+}
+
+fn main() -> u8 {
+    let same = discriminant(&Shape::Line(1)) == discriminant(&Shape::Line(2));
+    let differ = discriminant(&Shape::Dot) != discriminant(&Shape::Line(1));
+    if same && differ { 0 } else { 1 }
+}

@@ -1,0 +1,5 @@
+// Source: https://github.com/anthropics/rattle/issues/53
+// Blog bug 3. Reported: falsely rejected.
+fn f() -> impl Copy for "x86-64-v3" { .. } { 1 }  // falsely rejected
+
+fn main() {}

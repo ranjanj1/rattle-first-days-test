@@ -1,0 +1,3 @@
+// Source: https://github.com/anthropics/rattle/issues/145
+// Reported: 'error: something follows the end of this attribute'.
+#[diagnostic::foo = true] fn f() {}   // refused

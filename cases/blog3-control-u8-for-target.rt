@@ -1,0 +1,5 @@
+// Source: https://github.com/anthropics/rattle/issues/53
+// Blog bug 3, control 2. Reported: rightly accepted.
+fn f() -> u8 for "x86-64-v3" { .. } { 1 }         // rightly accepted
+
+fn main() {}

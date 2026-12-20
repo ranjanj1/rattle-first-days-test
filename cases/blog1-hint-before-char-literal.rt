@@ -1,0 +1,11 @@
+// Source: https://github.com/anthropics/rattle/issues/53
+// Blog bug 1 (https://modulovalue.com/blog/bugs-in-a-verified-parser/). Reported: the 'a' arm is falsely rejected.
+fn f(c: char) -> u8 {
+    match c {
+        #[allow(unreachable_patterns)]
+        'a' => 1,   // falsely rejected
+        _ => 0,
+    }
+}
+
+fn main() {}

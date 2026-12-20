@@ -1,0 +1,7 @@
+// Source: https://github.com/anthropics/rattle/issues/95
+// Reported: Expected(Semicolon) at 'fn', 'static'; Expected(OpenBrace) at 'extern'.
+fn main() {
+    safe fn g() {}                  // Expected(Semicolon) at `fn`
+    safe static S: u8 = 0;          // Expected(Semicolon) at `static`
+    async extern "C" fn h() {}      // Expected(OpenBrace) at `extern`
+}

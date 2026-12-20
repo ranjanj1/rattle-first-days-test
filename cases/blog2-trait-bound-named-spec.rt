@@ -1,0 +1,5 @@
+// Source: https://github.com/anthropics/rattle/issues/53
+// Blog bug 2. Reported: falsely rejected.
+trait Shown: spec {}           // falsely rejected
+
+fn main() {}

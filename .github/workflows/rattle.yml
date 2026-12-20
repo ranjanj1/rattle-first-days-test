@@ -1,0 +1,447 @@
+# Tests, on a free GitHub-hosted runner, what people reported about anthropics/rattle in its first days.
+# Run by hand only (workflow_dispatch). No secrets, no cache, no tokens beyond the default read-only one.
+# Results are the logs of this run; nothing here decides "pass" or "fail" for a report.
+name: rattle-issues-test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The commit of anthropics/rattle that was main on 20 Dec 2026 (its one and only commit, "Initial release").
+  RATTLE_SHA: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  # What several accounts say the bootstrap produces for that commit (comments in issue #13). Only compared, never trusted.
+  CLAIMED_RATTLE_SHA256: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+
+jobs:
+  # ---------------------------------------------------------------------------------------------
+  # 1. AnTT alone. antt/README.md: "The build takes about 15 minutes and 9 GiB of memory."
+  #    Gives results even if the 4-6 hour Rattle bootstrap below does not finish.
+  # ---------------------------------------------------------------------------------------------
+  antt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Machine, disk, swap
+        env:
+          SWAP_GB: "8"
+        run: |
+          scripts/prepare_runner.sh
+          command -v /usr/bin/time >/dev/null || sudo apt-get install -y -qq time
+
+      - name: Fetch rattle at the recorded commit
+        run: scripts/fetch_rattle.sh "$WORK/src"
+
+      - name: Build AnTT (cargo build --release -p antt -p antt-core)
+        timeout-minutes: 75
+        run: |
+          scripts/mem_trace.sh start "$WORK/logs/antt-mem.csv"
+          cd "$WORK/src/antt"
+          rustc --version || true
+          set +e
+          /usr/bin/time -v -o "$WORK/logs/antt-build-time.txt" cargo build --release -p antt -p antt-core 2>&1 | tee "$WORK/logs/antt-build.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "cargo exit status: $status"
+          echo "---- time -v"; cat "$WORK/logs/antt-build-time.txt" || true
+          echo "---- memory trace peaks"; scripts_dir="$GITHUB_WORKSPACE/scripts"; "$scripts_dir/mem_trace.sh" stop "$WORK/logs/antt-mem.csv"
+          ls -l target/release/antt target/release/antt-core
+          echo "$WORK/src/antt/target/release" >> "$GITHUB_PATH"
+          exit "$status"
+
+      - name: "i20  antt help NAME exit status (issue 20)"
+        continue-on-error: true
+        run: |
+          set +e
+          echo '$ antt help chek; echo $?';   antt help chek;   echo "exit: $?"
+          echo '$ antt chek --help; echo $?'; antt chek --help; echo "exit: $?"
+          echo '$ antt -h chek; echo $?';     antt -h chek;     echo "exit: $?"
+
+      - name: "i285 antt --version --help (issue 285)"
+        continue-on-error: true
+        run: |
+          set +e
+          echo '$ antt --version';        antt --version;        echo "exit: $?"
+          echo '$ antt --version --help'; antt --version --help; echo "exit: $?"
+          echo '$ antt --help --version'; antt --help --version; echo "exit: $?"
+
+      - name: "i8   primer sample project warnings (issue 8)"
+        continue-on-error: true
+        run: |
+          cd "$WORK/src/antt/docs/primer"
+          echo '$ antt check src/Snippets.antt'
+          antt check src/Snippets.antt; echo "exit: $?"
+
+      - name: "i7   README Bag example vs antt fmt --check (issue 7)"
+        continue-on-error: true
+        run: |
+          set -u
+          d=$(mktemp -d); cd "$d"
+          cp -rL "$WORK/src/antt/lib" ./lib
+          mkdir demo; cd demo
+          # the first fenced block after the line "Copy as text" in antt/README.md
+          awk '/Copy as text/ {f=1} f && /^```/ {n++; if (n==2) exit; next} f && n==1 {print}' "$WORK/src/antt/README.md" > Lib.antt
+          echo '{"name": "demo", "src": ".", "mounts": {"std": "../lib"}}' > antt-project.json
+          echo "---- Lib.antt (from antt/README.md)"; cat Lib.antt
+          set +e
+          echo '$ antt check Lib.antt';           antt check Lib.antt;           echo "exit: $?"
+          echo '$ antt fmt --check Lib.antt';     antt fmt --check Lib.antt;     echo "exit: $?"
+          echo '$ antt fmt --stdout Lib.antt | diff Lib.antt -'; antt fmt --stdout Lib.antt | diff Lib.antt -; echo "diff exit: $?"
+
+      - name: "i18  antt check . in rattle/logic/floats (issue 18)"
+        continue-on-error: true
+        run: |
+          cd "$WORK/src/rattle/logic/floats"
+          set +e
+          echo '$ antt check -j 2 .'; antt check -j 2 . 2>&1 | tail -n 12; echo "exit: ${PIPESTATUS[0]}"
+          echo '$ antt check -j 2 --allow-native-ext nat,char,string .'
+          antt check -j 2 --allow-native-ext nat,char,string . 2>&1 | tail -n 4; echo "exit: ${PIPESTATUS[0]}"
+
+      - name: "i142 sketch-sweep exact 10 percent (issue 142)"
+        continue-on-error: true
+        run: |
+          cd "$WORK/src"
+          python3 --version
+          python3 "$GITHUB_WORKSPACE/cases/i142-sketch-sweep.py"
+
+      - name: "i149 cargo audit on antt/Cargo.lock (issue 149)"
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          cargo install cargo-audit --locked 2>&1 | tail -n 3
+          cd "$WORK/src"
+          cargo audit -f antt/Cargo.lock; echo "exit: $?"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antt-logs
+          path: ${{ env.WORK }}/logs
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------
+  # 2. The Rattle bootstrap, exactly as rattle/README.md "Building from source":
+  #      (cd ../antt && rustup target add x86_64-unknown-linux-musl) && ./bootstrap.sh
+  #    README asks for 12 cores and 32 GiB and says 4-6 hours. This runner has 4 cores and 16 GiB.
+  #    If that is not enough, the log shows how it ended. That is a valid result.
+  # ---------------------------------------------------------------------------------------------
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    outputs:
+      built: ${{ steps.result.outputs.built }}
+      sha256: ${{ steps.result.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Machine, disk, swap
+        env:
+          SWAP_GB: "24"
+        run: |
+          scripts/prepare_runner.sh
+          command -v /usr/bin/time >/dev/null || sudo apt-get install -y -qq time
+
+      - name: Packages not named in the README (musl-tools, zstd)
+        run: sudo apt-get install -y -qq musl-tools zstd >/dev/null && echo installed
+
+      - name: Fetch rattle at the recorded commit
+        run: scripts/fetch_rattle.sh "$WORK/src"
+
+      - name: rustup target add x86_64-unknown-linux-musl (in antt/)
+        run: cd "$WORK/src/antt" && rustup target add x86_64-unknown-linux-musl
+
+      - name: Bootstrap (./bootstrap.sh, timed)
+        id: boot
+        timeout-minutes: 315
+        run: |
+          scripts/mem_trace.sh start "$WORK/logs/bootstrap-mem.csv"
+          ( while sleep 600; do echo "[heartbeat $(date -u +%T)] $(free -m | awk '/Mem:/{print "ram used="$3" MiB, available="$7" MiB"}'), swap used $(free -m | awk '/Swap:/{print $3}') MiB"; done ) &
+          heartbeat=$!
+          trap 'kill $heartbeat 2>/dev/null || true' EXIT
+          cd "$RATTLE_DIR"
+          date -u +"started %FT%TZ" | tee "$WORK/logs/bootstrap-start.txt"
+          set +e
+          /usr/bin/time -v -o "$WORK/logs/bootstrap-time.txt" ./bootstrap.sh 2>&1 \
+            | while IFS= read -r line; do printf '%s %s\n' "$(date -u +%H:%M:%S)" "$line"; done \
+            | tee "$WORK/logs/bootstrap.log"
+          status=${PIPESTATUS[0]}
+          date -u +"ended %FT%TZ, exit status $status" | tee -a "$WORK/logs/bootstrap-start.txt"
+          echo "$status" > "$WORK/logs/bootstrap-status.txt"
+          exit "$status"
+
+      - name: Result (wall time, peak RAM, how it ended)
+        id: result
+        if: always()
+        run: |
+          cat "$WORK/logs/bootstrap-start.txt" 2>/dev/null || true
+          echo "==== /usr/bin/time -v (wall time; 'Maximum resident set size' is for the single largest process)"
+          cat "$WORK/logs/bootstrap-time.txt" 2>/dev/null || echo "no time file (the step was cut off)"
+          echo "==== memory trace (whole machine)"
+          scripts/mem_trace.sh stop "$WORK/logs/bootstrap-mem.csv" || true
+          echo "==== kernel messages about memory"
+          sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -n 20 || echo "none found (or dmesg not readable)"
+          echo "==== stages reached"
+          grep -E '^[0-9:]+ Stage [0-9]' "$WORK/logs/bootstrap.log" 2>/dev/null || echo "no stage line"
+          echo "==== last 30 lines of the build log"
+          tail -n 30 "$WORK/logs/bootstrap.log" 2>/dev/null || true
+          echo "==== disk"; df -h /mnt / 2>/dev/null || df -h
+          built=false; sha=""
+          if [ -x "$RATTLE_DIR/build/rattle" ] && [ "$(cat "$WORK/logs/bootstrap-status.txt" 2>/dev/null)" = 0 ]; then
+            built=true
+            sha=$(sha256sum "$RATTLE_DIR/build/rattle" | cut -d' ' -f1)
+            echo "==== build/rattle sha256: $sha"
+            if [ "$sha" = "$CLAIMED_RATTLE_SHA256" ]; then
+              echo "same as the hash several accounts report in issue #13 (their claim, not verified by us)"
+            else
+              echo "DIFFERENT from the hash reported in issue #13 ($CLAIMED_RATTLE_SHA256)"
+            fi
+            ls -l "$RATTLE_DIR/build/rattle"
+          else
+            echo "==== no finished compiler (exit status: $(cat "$WORK/logs/bootstrap-status.txt" 2>/dev/null || echo unknown))"
+          fi
+          echo "built=$built" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Bootstrap"
+            echo "- finished compiler: $built"
+            echo "- sha256: ${sha:-none}"
+            echo "- start/end: $(tr '\n' ' ' < "$WORK/logs/bootstrap-start.txt" 2>/dev/null)"
+            echo
+            echo "### Cases (one row per case)"
+            echo "| case | mode | exit code | first line of output |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ---- parser and front-end cases: `build/rattle mir` on one file ----------------------------
+      - name: "blog1  hint before a char literal (issue 53)"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh blog1-hint-before-char-literal mir cases/blog1-hint-before-char-literal.rt
+      - name: "blog1  control: hint before an integer literal"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh blog1-control-hint-before-int-literal mir cases/blog1-control-hint-before-int-literal.rt
+      - name: "blog2  trait Shown: spec {} (issue 53)"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh blog2-trait-bound-named-spec mir cases/blog2-trait-bound-named-spec.rt
+      - name: "blog2  control: spec + Sized"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh blog2-control-spec-plus-sized mir cases/blog2-control-spec-plus-sized.rt
+      - name: "blog3  impl Copy for target (issue 53)"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh blog3-impl-bound-then-for-target mir cases/blog3-impl-bound-then-for-target.rt
+      - name: "blog3  control: impl Copy ensures"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh blog3-control-impl-ensures mir cases/blog3-control-impl-ensures.rt
+      - name: "blog3  control: u8 for target"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh blog3-control-u8-for-target mir cases/blog3-control-u8-for-target.rt
+      - name: "i92   block ending in an inner hint"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i92-block-ends-in-inner-hint mir cases/i92-block-ends-in-inner-hint.rt
+      - name: "i95   safe fn / async extern in a body"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i95-safe-fn-and-async-extern-in-body mir cases/i95-safe-fn-and-async-extern-in-body.rt
+      - name: "i144  hint before an async closure"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i144-hint-before-async-closure mir cases/i144-hint-before-async-closure.rt
+      - name: "i145  boolean attribute value"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i145-boolean-attribute-value mir cases/i145-boolean-attribute-value.rt
+      - name: "i146  impl <() as X>::V {}"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i146-impl-qualified-path-no-generics mir cases/i146-impl-qualified-path-no-generics.rt
+      - name: "i245  break as u8"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i245-break-as-u8 mir cases/i245-break-as-u8.rs
+      - name: "i246  open range then operator"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i246-open-range-then-operator mir cases/i246-open-range-then-operator.rs
+      - name: "i253  Unicode identifiers"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i253-unicode-identifiers mir cases/i253-unicode-identifiers.rs
+      - name: "i254  raw tab and newline inside char literals"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        env:
+          SHOW_BYTES: "1"
+        run: scripts/run_case.sh i254-raw-tab-newline-in-char-literals mir cases/i254-raw-tab-newline-in-char-literals.rs
+      - name: "i265  raw identifiers and raw lifetimes"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i265-raw-identifiers-and-lifetimes mir cases/i265-raw-identifiers-and-lifetimes.rs
+      - name: "i347  Fn::(u8) -> u8"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        run: scripts/run_case.sh i347-path-colons-before-paren-args mir cases/i347-path-colons-before-paren-args.rs
+
+      - name: "i250  stage0 and core::mem::discriminant (reference/stage0/stage0.sh)"
+        if: steps.result.outputs.built == 'true'
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          cd "$RATTLE_DIR"
+          export PATH="$RATTLE_DIR/build/cargo/release:$PATH"
+          cat > "$WORK/repro.crates" <<CRATES
+          core $PWD/library/core/src/lib.rt
+          repro $GITHUB_WORKSPACE/cases/i250-stage0-mem-discriminant.rt core
+          CRATES
+          echo "---- repro.crates"; cat "$WORK/repro.crates"
+          echo '$ reference/stage0/stage0.sh --unproved repro.crates repro'
+          reference/stage0/stage0.sh --unproved "$WORK/repro.crates" "$WORK/repro"
+          echo "stage0 exit: $?"
+          "$WORK/repro"; echo "program exit status: $?"
+
+      - name: Save the compiler for the next job
+        if: steps.result.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rattle-compiler
+          path: ${{ env.RATTLE_DIR }}/build/rattle
+          compression-level: 0
+          retention-days: 7
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bootstrap-logs
+          path: ${{ env.WORK }}/logs
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------
+  # 3. Cases that need the standard library built with Bazel, and the README's own quick examples.
+  #    Uses the compiler from job 2 (checked against the recorded hash) on a fresh 6 hour clock.
+  # ---------------------------------------------------------------------------------------------
+  full:
+    needs: bootstrap
+    if: ${{ needs.bootstrap.outputs.built == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Machine, disk, swap
+        env:
+          SWAP_GB: "8"
+        run: |
+          scripts/prepare_runner.sh
+          command -v /usr/bin/time >/dev/null || sudo apt-get install -y -qq time
+
+      - name: Fetch rattle at the recorded commit
+        run: scripts/fetch_rattle.sh "$WORK/src"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rattle-compiler
+          path: ${{ env.WORK }}/compiler
+
+      - name: Put the compiler in rattle/build and check its hash
+        env:
+          EXPECTED: ${{ needs.bootstrap.outputs.sha256 }}
+        run: |
+          mkdir -p "$RATTLE_DIR/build"
+          install -m 755 "$WORK/compiler/rattle" "$RATTLE_DIR/build/rattle"
+          got=$(sha256sum "$RATTLE_DIR/build/rattle" | cut -d' ' -f1)
+          echo "downloaded: $got"; echo "from job 2: $EXPECTED"
+          test "$got" = "$EXPECTED"
+          {
+            echo "### Cases (one row per case)"
+            echo "| case | mode | exit code | first line of output |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install Bazelisk as bazel (rattle/README.md asks for it)
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/bazel https://github.com/bazelbuild/bazelisk/releases/download/v1.25.0/bazelisk-linux-amd64
+          sudo chmod +x /usr/local/bin/bazel
+          echo "startup --output_user_root=$WORK/bazel" >> "$HOME/.bazelrc"
+          cd "$RATTLE_DIR" && bazel --version
+
+      - name: "README: bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}"
+        id: stdlib
+        timeout-minutes: 150
+        continue-on-error: true
+        run: |
+          scripts/mem_trace.sh start "$WORK/logs/bazel-mem.csv"
+          cd "$RATTLE_DIR"
+          set +e
+          /usr/bin/time -v -o "$WORK/logs/bazel-stdlib-time.txt" \
+            bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std} 2>&1 | tee "$WORK/logs/bazel-stdlib.log" | tail -n 60
+          status=${PIPESTATUS[0]}
+          cat "$WORK/logs/bazel-stdlib-time.txt"
+          "$GITHUB_WORKSPACE/scripts/mem_trace.sh" stop "$WORK/logs/bazel-mem.csv"
+          exit "$status"
+
+      - name: "README: build and run the bank example without proofs"
+        if: steps.stdlib.outcome == 'success'
+        continue-on-error: true
+        run: |
+          cd "$RATTLE_DIR"
+          build/rattle build --unproved --crate-name bank --output build/bank \
+            --library-crates core,os,access,heap,global,alloc,std \
+            $(for c in core os access heap global alloc std; do echo $c=bazel-bin/library/$c/$c.rti; done) \
+            bank=tests/first_programs/bank/src/main.rt,core,std
+          echo "build exit: $?"
+          build/bank; echo "bank exit: $?"
+
+      - name: "i68   stack overflow ends with SIGTRAP and no message (issue 68)"
+        if: steps.stdlib.outcome == 'success'
+        continue-on-error: true
+        run: scripts/run_case.sh i68-stack-overflow-exit-status full cases/i68-stack-overflow-exit-status.rs
+      - name: "i69   index out of bounds message (issue 69)"
+        if: steps.stdlib.outcome == 'success'
+        continue-on-error: true
+        run: scripts/run_case.sh i69-index-out-of-bounds-message full cases/i69-index-out-of-bounds-message.rs
+      - name: "i335  inherent method shadows a user trait (issue 335)"
+        if: steps.stdlib.outcome == 'success'
+        continue-on-error: true
+        run: scripts/run_case.sh i335-inherent-method-shadows-trait full cases/i335-inherent-method-shadows-trait.rs
+      - name: "i254  raw tab and newline in char literals, built and run (issue 254)"
+        if: steps.stdlib.outcome == 'success'
+        continue-on-error: true
+        run: scripts/run_case.sh i254-raw-tab-newline-full full cases/i254-raw-tab-newline-in-char-literals.rs
+
+      - name: "README: echo hello | bazel run //tests/programs/cat  (proves a program, then runs it)"
+        if: steps.stdlib.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 90
+        run: |
+          cd "$RATTLE_DIR"
+          /usr/bin/time -v -o "$WORK/logs/bazel-cat-time.txt" bash -c 'echo hello | bazel run //tests/programs/cat'
+          echo "exit: $?"; grep -E 'Elapsed|Maximum resident' "$WORK/logs/bazel-cat-time.txt"
+
+      - name: "README: bazel test //tests/runner/stack:stack_test"
+        if: steps.stdlib.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          cd "$RATTLE_DIR"
+          /usr/bin/time -v -o "$WORK/logs/bazel-stack-time.txt" bazel test //tests/runner/stack:stack_test
+          echo "exit: $?"; grep -E 'Elapsed|Maximum resident' "$WORK/logs/bazel-stack-time.txt"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-logs
+          path: ${{ env.WORK }}/logs
+          retention-days: 14

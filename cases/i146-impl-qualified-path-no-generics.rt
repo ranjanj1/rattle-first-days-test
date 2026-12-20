@@ -1,0 +1,5 @@
+// Source: https://github.com/anthropics/rattle/issues/146
+// Reported: 'error: expected a name' at the first '<'. Reporter says rustc's parser accepts it and rejects the program later.
+trait X { type V; }
+impl X for () { type V = u8; }
+impl <() as X>::V {}       // refused

@@ -1,0 +1,5 @@
+// Source: https://github.com/anthropics/rattle/issues/53
+// Blog bug 3, control 1. Reported: rightly accepted.
+fn f() -> impl Copy ensures { .. } { 1 }          // rightly accepted
+
+fn main() {}

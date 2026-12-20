@@ -1,0 +1,5 @@
+// Source: https://github.com/anthropics/rattle/issues/53
+// Blog bug 2, control. Reported: rightly accepted.
+trait Shown: spec + Sized {}   // rightly accepted
+
+fn main() {}

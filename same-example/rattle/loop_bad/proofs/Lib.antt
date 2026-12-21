@@ -1,0 +1,2 @@
+-- No handwritten proof steps, only the loop facts in Invariants.antt. The automatic tactic tries every goal.
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

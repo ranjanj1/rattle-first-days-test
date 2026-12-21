@@ -1,0 +1,14 @@
+// The sum of the numbers from 1 to n.
+#[total]
+pub fn sum_to(n: u32) -> u32
+    requires { n ≤ 65535 }
+    ensures { 2 * result ≡ n * (n + 1) }
+{
+    let mut total = 0;
+    let mut i = 0;
+    while i < n {
+        total += i;
+        i += 1;
+    }
+    total
+}

@@ -1,0 +1,98 @@
+# Round 3: a small loop, right and wrong, given to Rust + Anneal and to Rattle. Run by hand only. No secrets.
+# The logs are the result: a step that fails does not stop the job, so a green tick does not mean "verified".
+name: loop
+
+on:
+  workflow_dispatch:
+    inputs:
+      which: { description: "Which tool", type: choice, options: [both, anneal, rattle], default: both }
+      draft: { description: "Draft files to try, as a packed archive (empty = the saved files)", type: string, default: "" }
+
+permissions:
+  contents: read
+  actions: read   # to download our own saved Rattle compiler from the earlier run
+
+env:
+  RATTLE_SHA: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  RATTLE_RUN: "50709386787"   # the run that built the compiler; its artifact expires on 28 Dec 2026
+  RATTLE_SHA256: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+  ANNEAL_VERSION: 0.2.0-alpha.19
+
+jobs:
+  anneal:
+    if: ${{ inputs.which != 'rattle' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lay a draft over the saved files (only for trying things out)
+        if: ${{ inputs.draft != '' }}
+        env: { DRAFT: "${{ inputs.draft }}" }
+        run: echo "$DRAFT" | base64 -d | tar xzf - -C same-example
+      - name: Machine
+        run: grep -m1 'model name' /proc/cpuinfo; nproc; free -g; rustc --version
+      - name: Install the released Anneal and its toolchain
+        run: |
+          time cargo install --locked "cargo-anneal@$ANNEAL_VERSION"
+          time cargo anneal setup
+      - name: loop_good
+        continue-on-error: true
+        run: cd same-example/anneal && /usr/bin/time -v cargo anneal verify --request loop_good/request.json --artifacts "$RUNNER_TEMP/a_loop_good"
+      - name: loop_bad
+        continue-on-error: true
+        run: cd same-example/anneal && /usr/bin/time -v cargo anneal verify --request loop_bad/request.json --artifacts "$RUNNER_TEMP/a_loop_bad"
+      - name: Keep what Anneal wrote
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: anneal-output, path: "${{ runner.temp }}/a_*", retention-days: 14 }
+
+  rattle:
+    if: ${{ inputs.which != 'anneal' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lay a draft over the saved files (only for trying things out)
+        if: ${{ inputs.draft != '' }}
+        env: { DRAFT: "${{ inputs.draft }}" }
+        run: echo "$DRAFT" | base64 -d | tar xzf - -C same-example
+      - name: Machine
+        env: { SWAP_GB: "8" }
+        run: scripts/prepare_runner.sh
+      - name: Fetch Rattle and our saved compiler, check the hash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          scripts/fetch_rattle.sh "$WORK/src"
+          gh run download "$RATTLE_RUN" -R "$GITHUB_REPOSITORY" -n rattle-compiler -D "$WORK/compiler"
+          echo "$RATTLE_SHA256  $WORK/compiler/rattle" | sha256sum -c
+          mkdir -p "$RATTLE_DIR/build" && install -m 755 "$WORK/compiler/rattle" "$RATTLE_DIR/build/rattle"
+          mkdir -p "$RATTLE_DIR/ours" && cp -r same-example/rattle/loop_* "$RATTLE_DIR/ours/"
+      - name: Install Bazelisk
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/bazel https://github.com/bazelbuild/bazelisk/releases/download/v1.25.0/bazelisk-linux-amd64
+          sudo chmod +x /usr/local/bin/bazel
+          echo "startup --output_user_root=$WORK/bazel" >> "$HOME/.bazelrc"
+      - name: Check the core library first, so its time is not mixed with ours
+        run: cd "$RATTLE_DIR" && /usr/bin/time -v bazel build //library/core
+      - name: loop_plain (no help from us)
+        continue-on-error: true
+        run: cd "$RATTLE_DIR" && /usr/bin/time -v bazel build --verbose_failures //ours/loop_plain
+      - name: loop_good
+        continue-on-error: true
+        run: cd "$RATTLE_DIR" && /usr/bin/time -v bazel build --verbose_failures //ours/loop_good
+      - name: loop_bad
+        continue-on-error: true
+        run: cd "$RATTLE_DIR" && /usr/bin/time -v bazel build --verbose_failures //ours/loop_bad
+      - name: Extra drafts
+        if: ${{ inputs.draft != '' }}
+        continue-on-error: true
+        run: |
+          cd "$RATTLE_DIR"
+          for d in ours/loop_try*; do [ -d "$d" ] && { echo "==== $d"; bazel build --verbose_failures "//$d" || true; }; done
+      - name: Keep what Rattle wrote
+        if: always()
+        run: mkdir -p "$WORK/out" && cp -rL "$RATTLE_DIR"/bazel-bin/ours/. "$WORK/out/" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rattle-output, path: /mnt/work/out, retention-days: 14 }

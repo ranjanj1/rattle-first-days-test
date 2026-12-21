@@ -1,0 +1,13 @@
+-- What stays true each time round the loop.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
+from Rattle.loop_good.crate.given use sum_to-given
+from std.Path use ◌≡◌
+
+abbrev pub sum_to {𝓁} : sum_to-given {𝓁, _}
+sum_to = record {
+  loop-i = λ now. (2 * now.total ≡ now.i * (now.i + 1)) × (now.i ≤ now.n) × (now.total ≤ now.i * 65535);
+  loop-i-measure = λ now. now.n - now.i;
+}

@@ -2,5 +2,4 @@ load("//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "mid_gap",
-    deps = ["//library/core"],
 )

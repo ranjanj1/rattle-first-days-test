@@ -3,7 +3,13 @@
 # The logs are the result. No step decides who "won", and a failing check on mid_sum is the expected outcome.
 name: same-example
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      only_rattle:
+        description: "Run only the Rattle job"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +23,7 @@ env:
 
 jobs:
   anneal:
+    if: ${{ !inputs.only_rattle }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -80,6 +87,7 @@ jobs:
         with: { name: rattle-output, path: "${{ env.WORK }}/out", retention-days: 14 }
 
   verus-kani:
+    if: ${{ !inputs.only_rattle }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

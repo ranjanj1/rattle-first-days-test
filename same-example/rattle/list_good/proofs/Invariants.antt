@@ -11,5 +11,5 @@ from std.Path use ◌≡◌
 abbrev pub biggest {𝓁} : biggest-given {𝓁, _}
 biggest = record {
   loop-i = λ now. (max now.best (top (drop now.i now.xs.now)) ≡ top now.xs.now) × (now.i ≤ length now.xs.now);
-  loop-i-measure = λ now. length now.xs.now - now.i;
+  loop-i-measure = λ now. length now.xs - now.i;
 }

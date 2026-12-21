@@ -1,0 +1,104 @@
+# One tiny function, proved two ways on the same kind of free GitHub machine: Rust + Anneal, and Rattle.
+# Verus and Kani check the same two versions in their own small job. Run by hand only. No secrets.
+# The logs are the result. No step decides who "won", and a failing check on mid_sum is the expected outcome.
+name: same-example
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  actions: read   # to download our own saved Rattle compiler from the earlier run
+
+env:
+  RATTLE_SHA: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  RATTLE_RUN: "50709386787"   # the run that built the compiler; its artifact expires on 28 Dec 2026
+  RATTLE_SHA256: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+  ANNEAL_VERSION: 0.2.0-alpha.19
+
+jobs:
+  anneal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: grep -m1 'model name' /proc/cpuinfo; nproc; free -g; rustc --version
+      - name: Install the released Anneal and its toolchain
+        run: |
+          time cargo install --locked "cargo-anneal@$ANNEAL_VERSION"
+          time cargo anneal setup
+      - name: mid_gap, first run
+        continue-on-error: true
+        run: cd same-example/anneal && /usr/bin/time -v cargo anneal verify --request mid_gap/request.json --artifacts "$RUNNER_TEMP/a1"
+      - name: mid_gap, second run (anything cached stays cached)
+        continue-on-error: true
+        run: cd same-example/anneal && /usr/bin/time -v cargo anneal verify --request mid_gap/request.json --artifacts "$RUNNER_TEMP/a2"
+      - name: mid_sum (expected to be refused at the last arithmetic step)
+        continue-on-error: true
+        run: cd same-example/anneal && /usr/bin/time -v cargo anneal verify --request mid_sum/request.json --artifacts "$RUNNER_TEMP/a3"
+
+      - name: Keep what Anneal wrote (receipts, captured steps)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: anneal-output, path: "${{ runner.temp }}/a*", retention-days: 14 }
+
+  rattle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        env: { SWAP_GB: "8" }
+        run: scripts/prepare_runner.sh
+      - name: Fetch Rattle and our saved compiler, check the hash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          scripts/fetch_rattle.sh "$WORK/src"
+          gh run download "$RATTLE_RUN" -R "$GITHUB_REPOSITORY" -n rattle-compiler -D "$WORK/compiler"
+          echo "$RATTLE_SHA256  $WORK/compiler/rattle" | sha256sum -c
+          mkdir -p "$RATTLE_DIR/build" && install -m 755 "$WORK/compiler/rattle" "$RATTLE_DIR/build/rattle"
+          mkdir -p "$RATTLE_DIR/ours" && cp -r same-example/rattle/mid_gap same-example/rattle/mid_sum "$RATTLE_DIR/ours/"
+      - name: Install Bazelisk
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/bazel https://github.com/bazelbuild/bazelisk/releases/download/v1.25.0/bazelisk-linux-amd64
+          sudo chmod +x /usr/local/bin/bazel
+          echo "startup --output_user_root=$WORK/bazel" >> "$HOME/.bazelrc"
+      - name: Check the core library first, so its time is not mixed with ours
+        run: cd "$RATTLE_DIR" && /usr/bin/time -v bazel build //library/core
+      - name: mid_gap
+        continue-on-error: true
+        run: cd "$RATTLE_DIR" && /usr/bin/time -v bazel build --verbose_failures //ours/mid_gap
+      - name: mid_sum (expected to be refused)
+        continue-on-error: true
+        run: cd "$RATTLE_DIR" && /usr/bin/time -v bazel build --verbose_failures //ours/mid_sum
+      - name: Keep what Rattle wrote
+        if: always()
+        run: mkdir -p "$WORK/out" && cp -rL "$RATTLE_DIR"/bazel-bin/ours/. "$WORK/out/" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: rattle-output, path: "${{ env.WORK }}/out", retention-days: 14 }
+
+  verus-kani:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERUS_VERSION: 0.2026.12.20.7c69201
+      KANI_VERSION: 0.68.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: grep -m1 'model name' /proc/cpuinfo; nproc; free -g
+      - name: Verus
+        continue-on-error: true
+        run: |
+          curl -fsSL -o /tmp/verus.zip "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/verus-$VERUS_VERSION-x86-linux.zip"
+          mkdir -p /tmp/verus && unzip -q /tmp/verus.zip -d /tmp/verus
+          rustup toolchain install 1.100.1 --profile minimal
+          for v in mid_gap mid_sum; do echo "==== $v"; /usr/bin/time -v /tmp/verus/verus-x86-linux/verus "same-example/verus/$v.rs" || true; done
+      - name: Kani
+        continue-on-error: true
+        run: |
+          cargo install --locked "kani-verifier@$KANI_VERSION"
+          cargo kani setup
+          for v in check_mid_gap check_mid_sum; do echo "==== $v"; /usr/bin/time -v kani same-example/kani/mid.rs --harness "$v" || true; done

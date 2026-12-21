@@ -1,0 +1,8 @@
+// The middle of two numbers. The caller has to prove lo ≤ hi.
+#[total]
+pub fn mid(lo: u32, hi: u32) -> u32
+    requires { lo ≤ hi }
+    ensures { result ≡ (lo + hi) / 2 }
+{
+    (lo + hi) / 2
+}

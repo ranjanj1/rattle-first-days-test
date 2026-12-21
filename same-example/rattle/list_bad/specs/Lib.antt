@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod specs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, max
+from std.List use List, [], ◌∷◌
+
+-- The biggest number in a list, or 0 for an empty list.
+abbrev pub biggest : List ℕ → ℕ
+biggest [] = 0
+biggest (x ∷ rest) = max x (biggest rest)

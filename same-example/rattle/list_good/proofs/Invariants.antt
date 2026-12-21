@@ -1,0 +1,15 @@
+-- What stays true each time round the loop.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, max, ◌-◌, ◌≤◌
+from Rattle.list_good.crate.given use biggest-given
+from Rattle.list_good.specs use biggest
+from native.List use drop, length
+from std.Path use ◌≡◌
+
+abbrev pub biggest {𝓁} : biggest-given {𝓁, _}
+biggest = record {
+  loop-i = λ now. (max now.best (biggest (drop now.i now.xs.now)) ≡ biggest now.xs.now) × (now.i ≤ length now.xs.now);
+  loop-i-measure = λ now. length now.xs.now - now.i;
+}

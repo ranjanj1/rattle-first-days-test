@@ -1,0 +1,15 @@
+// The biggest number in a list, or 0 if the list is empty.
+#[total]
+pub fn biggest(xs: &[u32]) -> u32
+    ensures { result ≡ specs.biggest xs.now }
+{
+    let mut best = 0;
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] > best {
+            best = xs[i];
+        }
+        i += 1;
+    }
+    best
+}

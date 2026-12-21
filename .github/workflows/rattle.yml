@@ -5,6 +5,11 @@ name: rattle-issues-test
 
 on:
   workflow_dispatch:
+    inputs:
+      run_antt:
+        description: "Run the antt job (it already succeeded in run 1)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,6 +26,7 @@ jobs:
   #    Gives results even if the 4-6 hour Rattle bootstrap below does not finish.
   # ---------------------------------------------------------------------------------------------
   antt:
+    if: ${{ inputs.run_antt }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -125,17 +131,18 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------------------------------------------
-  # 2. The Rattle bootstrap, exactly as rattle/README.md "Building from source":
-  #      (cd ../antt && rustup target add x86_64-unknown-linux-musl) && ./bootstrap.sh
-  #    README asks for 12 cores and 32 GiB and says 4-6 hours. This runner has 4 cores and 16 GiB.
-  #    If that is not enough, the log shows how it ended. That is a valid result.
+  # 2. The Rattle bootstrap, split over two jobs (stage01 and bootstrap).
+  #    Run 1 ran the official ./bootstrap.sh in one step with OUR 315 minute limit and was cut off in stage 2
+  #    (stage 0: 15 min, stage 1: 4 h 25 min, stage 2 was 34 min in). GitHub's own limit is 6 h per job.
+  #    Run 2 cuts the official rattle/bootstrap.sh at run time, right before `echo "Stage 2"`
+  #    (scripts/split_bootstrap.sh), runs the first part in stage01, hands the whole tree over as an
+  #    artifact, and runs the rest in bootstrap. Total time = the sum of two halves, maybe on different machines.
+  #    README asks for 12 cores and 32 GiB and says 4-6 hours. A runner has 4 cores and 16 GiB.
   # ---------------------------------------------------------------------------------------------
-  bootstrap:
+  stage01:
     runs-on: ubuntu-latest
-    timeout-minutes: 340
-    outputs:
-      built: ${{ steps.result.outputs.built }}
-      sha256: ${{ steps.result.outputs.sha256 }}
+    # GitHub's hard limit is 6 h (360 min) per job. Run 1 (single step, our 315 min limit) was cut off in stage 2.
+    timeout-minutes: 358
     steps:
       - uses: actions/checkout@v4
 
@@ -155,37 +162,167 @@ jobs:
       - name: rustup target add x86_64-unknown-linux-musl (in antt/)
         run: cd "$WORK/src/antt" && rustup target add x86_64-unknown-linux-musl
 
-      - name: Bootstrap (./bootstrap.sh, timed)
-        id: boot
-        timeout-minutes: 315
+      - name: "First half of ./bootstrap.sh: cleanup, stage 0, stage 1 (official script, cut before 'Stage 2')"
+        id: half
+        timeout-minutes: 345
+        run: scripts/run_half.sh first stage01
+
+      - name: Pack $WORK/src for the second job
+        if: steps.half.outcome == 'success'
+        timeout-minutes: 15
         run: |
-          scripts/mem_trace.sh start "$WORK/logs/bootstrap-mem.csv"
-          ( while sleep 600; do echo "[heartbeat $(date -u +%T)] $(free -m | awk '/Mem:/{print "ram used="$3" MiB, available="$7" MiB"}'), swap used $(free -m | awk '/Swap:/{print $3}') MiB"; done ) &
-          heartbeat=$!
-          trap 'kill $heartbeat 2>/dev/null || true' EXIT
-          cd "$RATTLE_DIR"
-          date -u +"started %FT%TZ" | tee "$WORK/logs/bootstrap-start.txt"
-          set +e
-          /usr/bin/time -v -o "$WORK/logs/bootstrap-time.txt" ./bootstrap.sh 2>&1 \
-            | while IFS= read -r line; do printf '%s %s\n' "$(date -u +%H:%M:%S)" "$line"; done \
-            | tee "$WORK/logs/bootstrap.log"
-          status=${PIPESTATUS[0]}
-          date -u +"ended %FT%TZ, exit status $status" | tee -a "$WORK/logs/bootstrap-start.txt"
-          echo "$status" > "$WORK/logs/bootstrap-status.txt"
-          exit "$status"
+          set -euo pipefail
+          cd "$WORK"
+          mkdir -p handoff
+          echo "work folder: $WORK"; du -sh src
+          t0=$(date +%s)
+          # -p keeps modes; mtimes and symlinks are kept by tar itself. Absolute paths may be baked into build/, so the second job must use the same $WORK.
+          tar --use-compress-program='zstd -T0 -3' -cpf handoff/rattle-src.tar.zst src
+          # cargo's download cache: stage 2 runs cargo with --offline (bootstrap/steps.sh build_image), so the second job needs it too.
+          cargo_home=${CARGO_HOME:-$HOME/.cargo}
+          if [ -d "$cargo_home/registry" ]; then
+            tar --use-compress-program='zstd -T0 -3' -cpf handoff/cargo-home.tar.zst -C "$cargo_home" $(cd "$cargo_home" && ls -d registry git 2>/dev/null)
+          fi
+          echo "packed in $(( $(date +%s) - t0 )) s"
+          ls -l handoff
+          printf 'size of rattle-src.tar.zst: %s bytes (%s)\n' "$(stat -c %s handoff/rattle-src.tar.zst)" "$(du -h handoff/rattle-src.tar.zst | cut -f1)"
+          {
+            echo "work: $WORK"
+            echo "cargo_home: $cargo_home"
+            echo "rattle_sha: $RATTLE_SHA"
+            echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ //')"
+            echo "first_half_seconds: $(cat logs/stage01-seconds.txt)"
+            sed -n 's/^\(started\|ended\)/first_half_\1:/p' logs/stage01-start.txt
+          } > handoff/manifest.txt
+          ( cd handoff && sha256sum *.tar.zst > SHA256SUMS && cat SHA256SUMS )
+          echo "---- manifest"; cat handoff/manifest.txt
+
+      - name: Hand the packed tree to the second job
+        if: steps.half.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rattle-handoff
+          path: ${{ env.WORK }}/handoff
+          compression-level: 0
+          retention-days: 3
+
+      - name: Result of the first half
+        if: always()
+        run: |
+          cat "$WORK/logs/stage01-start.txt" 2>/dev/null || true
+          echo "==== stages reached"
+          grep -E '^[0-9:]+ Stage [0-9]' "$WORK/logs/stage01.log" 2>/dev/null || echo "no stage line"
+          echo "==== kernel messages about memory"
+          sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -n 20 || echo "none found (or dmesg not readable)"
+          echo "==== last 30 lines of the build log"
+          tail -n 30 "$WORK/logs/stage01.log" 2>/dev/null || true
+          echo "==== disk"; df -h /mnt / 2>/dev/null || df -h
+          {
+            echo "### First half (stage 0 and stage 1)"
+            echo "- $(tr '\n' ' ' < "$WORK/logs/stage01-start.txt" 2>/dev/null)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage01-logs
+          path: ${{ env.WORK }}/logs
+          retention-days: 14
+
+  bootstrap:
+    needs: stage01
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    outputs:
+      built: ${{ steps.result.outputs.built }}
+      sha256: ${{ steps.result.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Machine, disk, swap
+        env:
+          SWAP_GB: "24"
+        run: |
+          scripts/prepare_runner.sh
+          command -v /usr/bin/time >/dev/null || sudo apt-get install -y -qq time
+
+      - name: Packages not named in the README (musl-tools, zstd)
+        run: sudo apt-get install -y -qq musl-tools zstd >/dev/null && echo installed
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rattle-handoff
+          path: ${{ env.WORK }}/handoff
+
+      - name: Same work folder and same CPU model as the first job?
+        run: |
+          set -euo pipefail
+          cd "$WORK/handoff"
+          echo "---- manifest of the first job"; cat manifest.txt
+          sha256sum -c SHA256SUMS
+          first_work=$(sed -n 's/^work: //p' manifest.txt)
+          if [ "$first_work" != "$WORK" ]; then
+            echo "::error::STOPPING: the first job built in $first_work but this job's work folder is $WORK. Absolute paths may be baked into the build, so the second half is not run on a different path."
+            exit 1
+          fi
+          echo "work folder is the same: $WORK"
+          cpu1=$(sed -n 's/^cpu: //p' manifest.txt)
+          cpu2=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ //')
+          echo "CPU of the first job:  $cpu1"
+          echo "CPU of this job:       $cpu2"
+          if [ "$cpu1" = "$cpu2" ]; then echo "CPU model: SAME"; else echo "CPU model: DIFFERENT (the two halves ran on different machines; total time is a sum of two halves)"; fi
+          echo "nproc here: $(nproc)"; free -g | head -n 2
+          {
+            echo "### Two machines"
+            echo "- first job CPU: $cpu1"
+            echo "- second job CPU: $cpu2 ($([ "$cpu1" = "$cpu2" ] && echo same || echo different))"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore the first job's tree (tar, modes and mtimes kept)
+        run: |
+          set -euo pipefail
+          cd "$WORK"
+          tar --use-compress-program='unzstd' -xpf handoff/rattle-src.tar.zst
+          cargo_home=$(sed -n 's/^cargo_home: //p' handoff/manifest.txt)
+          if [ -f handoff/cargo-home.tar.zst ]; then
+            mkdir -p "$cargo_home"
+            tar --use-compress-program='unzstd' -xpf handoff/cargo-home.tar.zst -C "$cargo_home"
+          fi
+          got=$(git -C src rev-parse HEAD)
+          echo "restored rattle commit: $got"
+          test "$got" = "$RATTLE_SHA" || { echo "commit differs from the recorded one" >&2; exit 1; }
+          ls -l "$RATTLE_DIR/build" "$RATTLE_DIR/build/stage1" | head -n 40
+          du -sh src
+
+      - name: rustup target add x86_64-unknown-linux-musl (in antt/), if needed
+        run: cd "$WORK/src/antt" && rustup target add x86_64-unknown-linux-musl
+
+      - name: "Second half of ./bootstrap.sh: stages 2 to 5 (official script, from 'Stage 2')"
+        id: boot
+        timeout-minutes: 300
+        run: scripts/run_half.sh second bootstrap
 
       - name: Result (wall time, peak RAM, how it ended)
         id: result
         if: always()
         run: |
+          echo "==== first half (from the first job's manifest)"
+          sed -n 's/^first_half_/  /p' "$WORK/handoff/manifest.txt" 2>/dev/null || true
+          echo "==== second half"
           cat "$WORK/logs/bootstrap-start.txt" 2>/dev/null || true
-          echo "==== /usr/bin/time -v (wall time; 'Maximum resident set size' is for the single largest process)"
+          if [ -f "$WORK/logs/bootstrap-seconds.txt" ] && [ -f "$WORK/handoff/manifest.txt" ]; then
+            a=$(sed -n 's/^first_half_seconds: //p' "$WORK/handoff/manifest.txt"); b=$(cat "$WORK/logs/bootstrap-seconds.txt")
+            t=$((a + b))
+            printf 'sum of the two halves: %d s (%d h %02d min), plus job start-up, packing and restoring, which are in neither half\n' "$t" $((t / 3600)) $((t % 3600 / 60))
+          fi
+          echo "==== /usr/bin/time -v of the second half (wall time; 'Maximum resident set size' is for the single largest process)"
           cat "$WORK/logs/bootstrap-time.txt" 2>/dev/null || echo "no time file (the step was cut off)"
-          echo "==== memory trace (whole machine)"
+          echo "==== memory trace of the second half (whole machine)"
           scripts/mem_trace.sh stop "$WORK/logs/bootstrap-mem.csv" || true
           echo "==== kernel messages about memory"
           sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom-kill|killed process' | tail -n 20 || echo "none found (or dmesg not readable)"
-          echo "==== stages reached"
+          echo "==== stages reached (second half)"
           grep -E '^[0-9:]+ Stage [0-9]' "$WORK/logs/bootstrap.log" 2>/dev/null || echo "no stage line"
           echo "==== last 30 lines of the build log"
           tail -n 30 "$WORK/logs/bootstrap.log" 2>/dev/null || true

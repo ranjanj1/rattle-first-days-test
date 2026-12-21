@@ -23,19 +23,36 @@ It checks out `anthropics/rattle` at one commit, recorded in the workflow:
 `3237c1496bb7566637d2bacf51c67d8c984d4e56` ("Initial release", the only commit on `main`
 on 20 Dec 2026). The step fails if the commit it fetched is a different one.
 
-Three jobs:
+Four jobs (**antt** only if you tick `run_antt` when starting the run; it already succeeded in run 1):
 
 1. **antt** builds AnTT, the proof tool, with `cargo build --release -p antt -p antt-core`
    (`antt/README.md` says about 15 minutes and 9 GiB), prints how long it took and how much
    memory it used, then runs the `antt` cases below.
-2. **bootstrap** builds the Rattle compiler from source, following `rattle/README.md`
-   ("Building from source"): `rustup target add x86_64-unknown-linux-musl` in `antt/`, then
-   `./bootstrap.sh`. It is wrapped in `/usr/bin/time -v`, and a sampler records the whole
-   machine's memory and swap every 30 seconds. If the build finishes, it runs the parser and
+2. **stage01** and **bootstrap** build the Rattle compiler from source, following
+   `rattle/README.md` ("Building from source"): `rustup target add x86_64-unknown-linux-musl`
+   in `antt/`, then the official `./bootstrap.sh`, cut into two parts (see "Why two jobs").
+   Each part is wrapped in `/usr/bin/time -v`, and a sampler records the whole machine's memory
+   and swap every 30 seconds. If the build finishes, **bootstrap** runs the parser and
    front-end cases with `build/rattle mir` and prints the result.
 3. **full** (only if the compiler was built) builds the standard library with Bazel, as in
    the README, then runs the cases that need it, and the README's own quick examples
    (`bazel run //tests/programs/cat`, `bazel test //tests/runner/stack:stack_test`).
+
+## Why two jobs
+
+Run 1 ran the official `./bootstrap.sh` as one step with a limit of 315 minutes that we set. It
+did not crash (peak RAM 7.9 GB, no swap used). It was cut off by our 315-minute limit while
+in stage 2: stage 0 took 15 minutes, stage 1 took 4 h 25 min, stage 2 was 34 minutes in.
+GitHub's own limit is 6 hours per job.
+
+Run 2 splits the same official script over two jobs. `scripts/split_bootstrap.sh` reads the
+checked-out `rattle/bootstrap.sh` and cuts it right before the line `echo "Stage 2"`: the first
+part (cleanup, stage 0, stage 1) runs in **stage01**; the whole `src` folder is packed
+(`tar` + zstd, kept as an artifact for 3 days) and **bootstrap** unpacks it and runs the second
+part (stages 2 to 5). Nothing is retyped: both parts are lines of the official file, and the
+job log prints both. This means the total time of run 2 is the sum of two halves, which may have
+run on different machines (the log compares the CPU model of both). It is not the time of one
+uninterrupted run.
 
 ## Why the build may not finish
 

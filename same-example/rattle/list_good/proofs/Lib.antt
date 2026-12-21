@@ -1,2 +1,12 @@
--- No handwritten proof steps, only the loop facts in Invariants.antt. The automatic tactic tries every goal.
+-- The automatic tactic proves every goal but one: that the loop fact still holds after a lap.
+-- That step is written here, using the library rule: a list from position i is item i, then the rest.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from native.List use drop-eq-get_or-cons, get_elem?-eq-get_or
+from Prim.Native.Nat use ℕ
+from native.Nat use max-eq_left, max-eq_right
+use Rattle.list_good.crate.needs as needs
+
+pub biggest-loop-i-preserved {𝓁} : needs.biggest-loop-i-preserved-goal {𝓁}
+biggest-loop-i-preserved known = grind (get_elem?-eq-get_or {A = ℕ} _ 0, drop-eq-get_or-cons)

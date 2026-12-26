@@ -1,0 +1,38 @@
+# The tiny bank (bank/anneal) checked by the released Anneal. The logs are the result; no secrets.
+name: bank-anneal
+
+on:
+  push:
+    branches: [bank-anneal]
+    paths: ["bank/anneal/**", ".github/workflows/bank-anneal.yml"]
+
+permissions:
+  contents: read
+
+env:
+  ANNEAL_VERSION: 0.2.0-alpha.19
+
+jobs:
+  anneal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: grep -m1 'model name' /proc/cpuinfo; nproc; free -g; rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-anneal
+            ~/.cache/anneal
+          key: anneal-${{ env.ANNEAL_VERSION }}-a
+      - name: Install the released Anneal and its toolchain
+        run: |
+          test -x ~/.cargo/bin/cargo-anneal || time cargo install --locked "cargo-anneal@$ANNEAL_VERSION"
+          time cargo anneal setup
+      - name: Check
+        run: bash bank/anneal/ci.sh
+      - name: Keep everything
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: out, path: "${{ runner.temp }}/out", retention-days: 14 }

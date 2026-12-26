@@ -5,7 +5,7 @@ pub const ROOM: usize = SIZE - 2; // the header and the end mark take 2 bytes
 // Text in, QR bytes out. Longer text is cut to fit.
 #[total]
 pub fn write(text: &[u8]) -> [u8; SIZE]
-    ensures { specs.Written result text.now (min types.ROOM (length text.now)) }
+    ensures { let n = min types.ROOM (length text.now) in specs.Holds result text.now n n }
 {
     let n = if text.len() < ROOM { text.len() } else { ROOM };
     let mut out = [0u8; SIZE];

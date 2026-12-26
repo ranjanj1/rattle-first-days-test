@@ -53,6 +53,13 @@ jobs:
             echo "\$ bazel build --verbose_failures //ours/$n:qr"
             /usr/bin/time -f "==== $n: exit %x, %e seconds" bazel build --verbose_failures "//ours/$n:qr" || true
           done
+      - name: A whole program that uses the correct code (some checks run only on a whole program)
+        run: |
+          cd "$RATTLE_DIR"
+          echo "\$ bazel build --verbose_failures //ours/whole"
+          /usr/bin/time -f "==== whole: exit %x, %e seconds" bazel build --verbose_failures //ours/whole || true
+          ls -la bazel-bin/ours/whole/ || true
+          bazel-bin/ours/whole/whole; echo "the program ended with status $?"
 
   same_bytes:
     runs-on: ubuntu-24.04

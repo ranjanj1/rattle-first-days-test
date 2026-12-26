@@ -1,0 +1,136 @@
+-- What each step of the program does to the halves of the bytes. This file knows nothing of the program itself.
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.qr.specs use AreRead, Holds, pair
+from native.Bits use bit_and-eq-zero, bit_and-two-pow-sub-one, bit_or-eq-add
+from native.List use
+    ext_get_or, get_elem?, get_or, get_or-set-ne, get_or-set_same, get_or-take, length, length-set,
+    lengths, set, take
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- An index reads what `get_or` gives.
+pub here : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ some x → get_or xs i 0 ≡ x
+here [] i found = grind_qf
+here (_ ∷ _) zero found = grind_qf
+here (_ ∷ xs) (suc i) found = here xs i found
+
+-- Two numbers that share no bit: `|` is `+`.
+pub join : (a b : ℕ) → a % 16 ≡ 0 → b < 16 → bit_or a b ≡ a + b
+join a b free small = bit_or-eq-add a b (bit_and-eq-zero 4 a b free small)
+
+-- A write at one place leaves the others.
+pub kept : (xs : List ℕ) (i j v : ℕ) → j ≢ i → get_or (set xs i v) j 0 ≡ get_or xs j 0
+kept xs i j v other = get_or-set-ne xs i j v 0 λ e. other (sym e)
+
+-- Before the loop: the first two bytes hold the length.
+pub start : (blank text : List ℕ) (n : ℕ)
+    → 1 < length blank
+    → n < 256
+    → let out = set (set blank 0 (bit_or 64 (n / 16))) 1 (n * 16 % 256) in
+      Holds out text n 0 × (get_or out 1 0 % 16 ≡ 0)
+start blank text n room small =
+    let head = bit_or 64 (n / 16) in
+    let at_0 : get_or (set (set blank 0 head) 1 (n * 16 % 256)) 0 0 ≡ 64 + n / 16 =
+      kept (set blank 0 head) 1 0 _ omega ∙ get_or-set_same blank 0 head 0 omega
+      ∙ join 64 (n / 16) refl (omega only small) in
+    let at_1 : get_or (set (set blank 0 head) 1 (n * 16 % 256)) 1 0 ≡ n * 16 % 256 =
+      get_or-set_same (set blank 0 head) 1 _ 0 (omega (length-set blank 0 head)) in
+    ((omega only (at_0, small), omega only (at_1, small), λ i none. absurd (omega only none)), omega only at_1)
+
+-- One turn of the loop that stores the letters.
+pub store : (out text new : List ℕ) (n i next a t : ℕ)
+    → next ≡ i + 1
+    → i + 2 < length out
+    → get_elem? out (i + 1) ≡ some a
+    → get_elem? text i ≡ some t
+    → t < 256
+    → Holds out text n i
+    → get_or out (i + 1) 0 % 16 ≡ 0
+    → new ≡ set (set out (i + 1) (bit_or a (t / 16))) (i + 2) (t * 16 % 256)
+    → Holds new text n next × (get_or new (next + 1) 0 % 16 ≡ 0)
+store out text new n i next a t en room at_out at_text small before free is =
+    let was : get_or out (i + 1) 0 ≡ a = here out (i + 1) at_out in
+    let letter : get_or text i 0 ≡ t = here text i at_text in
+    let empty : a % 16 ≡ 0 = omega only (was, free) in
+    let first = set out (i + 1) (bit_or a (t / 16)) in
+    let other : (j : ℕ) → j ≢ i + 1 → j ≢ i + 2 → get_or new j 0 ≡ get_or out j 0 = λ j not_1 not_2.
+        rw is (kept first (i + 2) j _ not_2 ∙ kept out (i + 1) j _ not_1) in
+    let at_1 : get_or new (i + 1) 0 ≡ a + t / 16 =
+      rw is (kept first (i + 2) (i + 1) _ omega ∙ get_or-set_same out (i + 1) _ 0 omega
+        ∙ join a (t / 16) empty (omega only small)) in
+    let at_2 : get_or new (i + 2) 0 ≡ t * 16 % 256 =
+      rw is (get_or-set_same first (i + 2) _ 0 (omega (length-set out (i + 1) (bit_or a (t / 16))))) in
+    let high : (j : ℕ) → j ≢ i + 2 → get_or new j 0 / 16 ≡ get_or out j 0 / 16 = λ j not_2.
+        let cases : (j ≡ i + 1) ⊎ (j ≢ i + 1) = omega only in
+        elim cases [
+          | inl e ↦ rw e (omega only (at_1, was, empty, small))
+          | inr not_1 ↦ ap (λ x. x / 16) (other j not_1 not_2)
+        ] in
+    ((ap (λ x. x % 16) (other 0 omega omega) ∙ before.0,
+        high 1 omega ∙ before.1,
+        λ j within.
+          let cases : (j < i) ⊎ (j ≡ i) = omega only (within, en) in
+          elim cases [
+            | inl less ↦
+                (ap (λ x. x % 16) (other (j + 1) omega omega) ∙ (before.2 j less).0,
+                  high (j + 2) omega ∙ (before.2 j less).1)
+            | inr e ↦ rw e (omega only (letter, at_1, empty, small), omega only (letter, at_2, small))
+          ]),
+      grind only (en, at_2))
+
+-- One turn of the loop that fills the rest.
+pub fill : (out text : List ℕ) (n k v : ℕ)
+    → n + 2 ≤ k
+    → Holds out text n n
+    → Holds (set out k v) text n n
+fill out text n k v after before =
+    (ap (λ x. x % 16) (kept out k 0 v omega) ∙ before.0,
+      ap (λ x. x / 16) (kept out k 1 v omega) ∙ before.1,
+      λ i within.
+        (ap (λ x. x % 16) (kept out k (i + 1) v omega) ∙ (before.2 i within).0,
+          ap (λ x. x / 16) (kept out k (i + 2) v omega) ∙ (before.2 i within).1))
+
+-- One turn of the loop that reads the letters.
+pub fetch : (code text : List ℕ) (i next a b : ℕ)
+    → next ≡ i + 1
+    → i < length text
+    → get_elem? code (i + 1) ≡ some a
+    → get_elem? code (i + 2) ≡ some b
+    → b < 256
+    → AreRead code text i
+    → AreRead code (set text i (bit_or (a * 16 % 256) (b / 16))) next
+fetch code text i next a b en room at_1 at_2 small before j within =
+    let high : get_or code (i + 1) 0 ≡ a = here code (i + 1) at_1 in
+    let low : get_or code (i + 2) 0 ≡ b = here code (i + 2) at_2 in
+    let both : bit_or (a * 16 % 256) (b / 16) ≡ a * 16 % 256 + b / 16 =
+      join (a * 16 % 256) (b / 16) (omega only) (omega only small) in
+    let cases : (j < i) ⊎ (j ≡ i) = omega only (within, en) in
+    elim cases [
+      | inl less ↦ kept text i j _ omega ∙ before j less
+      | inr e ↦ rw e (get_or-set_same text i _ 0 room ∙ both ∙ grind only (high, low))
+    ]
+
+-- The length that `read` finds.
+pub size_of : (code : List ℕ) (a b : ℕ)
+    → get_elem? code 0 ≡ some a
+    → get_elem? code 1 ≡ some b
+    → b < 256
+    → bit_or (bit_and a 15 * 16 % 256) (b / 16) ≡ pair code 0
+size_of code a b at_0 at_1 small =
+    join (bit_and a 15 * 16 % 256) (b / 16) (omega only) (omega only small)
+    ∙ omega only (bit_and-two-pow-sub-one 4 a, here code 0 at_0, here code 1 at_1)
+
+-- What `read` gives back is the text.
+pub back : (code text buffer : List ℕ) (m n : ℕ)
+    → m ≡ length text
+    → n ≡ length text
+    → n ≤ length buffer
+    → Holds code text m m
+    → AreRead code buffer n
+    → take n buffer ≡ text
+back code text buffer m n stored found room holds are_read =
+    ext_get_or 0 (take n buffer) text (omega lengths) λ i within.
+        let less : i < n = omega lengths in
+        get_or-take n buffer i 0 less ∙ are_read i less ∙ grind only (holds.2 i (omega only (less, stored, found)))

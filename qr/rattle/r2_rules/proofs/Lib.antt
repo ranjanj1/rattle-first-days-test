@@ -1,0 +1,8 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Steps
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.qr.crate.proofs.Steps use back, fetch, fill, size_of, start, store
+
+pub ruleset default_tactic = (auto, start, store, fill, fetch, size_of, back)

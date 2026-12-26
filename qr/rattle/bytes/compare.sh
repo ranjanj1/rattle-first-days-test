@@ -25,5 +25,5 @@ for which in fixed broken; do
   head -n 5 "$WORK/rattle_$which.txt"
 done
 echo "-- the fixed and the broken code should differ:"
-cmp "$WORK/rattle_fixed.txt" "$WORK/rattle_broken.txt"
-diff "$WORK/rattle_fixed.txt" "$WORK/rattle_broken.txt" | grep -c '^<'
+cmp "$WORK/rattle_fixed.txt" "$WORK/rattle_broken.txt" || true
+diff "$WORK/rattle_fixed.txt" "$WORK/rattle_broken.txt" | grep -c "^<" || true

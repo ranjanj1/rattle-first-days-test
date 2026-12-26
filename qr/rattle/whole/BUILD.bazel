@@ -1,0 +1,7 @@
+load("//bazel:rules.bzl", "rattle_binary")
+
+# A whole program that uses the promise. Some of Rattle's checks run only on a whole program.
+rattle_binary(
+    name = "whole",
+    deps = ["//ours/fixed:qr"],
+)

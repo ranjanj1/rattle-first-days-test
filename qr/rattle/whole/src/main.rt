@@ -1,0 +1,8 @@
+// Ends with status 0 if the 17 letters came back as 17 letters. Rattle has to prove that it does.
+#[total]
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    let (n, _) = qr::round_trip(b"store.example.com");
+    if n == 17 { 0 } else { 1 }
+}

@@ -1,0 +1,35 @@
+# The same tiny bank, correct and broken, checked with Aeneas (Rust -> Lean, then a proof in Lean)
+# on a free GitHub machine. No secrets. A refusal of the broken bank is the expected outcome; the logs are the result.
+name: bank-aeneas
+on:
+  push:
+    branches: [bank-aeneas]
+    paths: ["bank/aeneas/**", ".github/workflows/bank-aeneas.yml"]
+permissions: { contents: read }
+env:
+  AENEAS_RELEASE: nightly-2026.12.25-e70d34e
+  RUST_NIGHTLY: nightly-2026-11-25   # the toolchain in charon's rust-toolchain file at Aeneas's charon-pin
+jobs:
+  aeneas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: grep -m1 'model name' /proc/cpuinfo; nproc; free -g; df -h / | tail -1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            aeneas-release
+            ~/.elan
+            ~/.rustup/toolchains/${{ env.RUST_NIGHTLY }}-x86_64-unknown-linux-gnu
+            bank/aeneas/.lake
+            bank/aeneas/lake-manifest.json
+          key: aeneas-${{ env.AENEAS_RELEASE }}-v1
+      - name: Tools (Aeneas + Charon release, Rust nightly, Lean, mathlib)
+        run: bash bank/aeneas/setup.sh
+      - name: Translate and check
+        run: bash bank/aeneas/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: aeneas-output, path: out, retention-days: 30 }

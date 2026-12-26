@@ -1,0 +1,30 @@
+# Kani: which numbers break the broken bank, and how long bigger banks take. Verus: the same bank on a slice.
+name: bank-more
+on:
+  push:
+    branches: [bank]
+    paths: ["bank/verus/slice_*", "bank/kani/size_*", ".github/workflows/bank-more.yml"]
+permissions: { contents: read }
+env: { KANI_VERSION: 0.69.0, VERUS_VERSION: 0.2026.12.20.7c69201 }
+jobs:
+  kani:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { what: [values, size_10, size_30, size_100] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -m1 'model name' /proc/cpuinfo; cargo install --locked "kani-verifier@$KANI_VERSION" && cargo kani setup
+      - if: matrix.what == 'values'
+        run: kani bank/kani/bank_broken.rs -Z concrete-playback --concrete-playback=print 2>&1 | grep -v '^Check\|- Status\|- Desc\|- Loc' | tail -60
+      - if: matrix.what != 'values'
+        run: /usr/bin/time -f "wall %e s, memory %M KB" timeout 1200 kani bank/kani/${{ matrix.what }}.rs 2>&1 | grep -E "SUMMARY|failed|VERIFICATION|Verification Time|wall|error|Killed" || echo "stopped after 20 minutes"
+  verus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL -o /tmp/verus.zip "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/verus-$VERUS_VERSION-x86-linux.zip"
+          mkdir -p /tmp/verus && unzip -q /tmp/verus.zip -d /tmp/verus
+          rustup toolchain install 1.100.1 --profile minimal; grep -m1 'model name' /proc/cpuinfo
+          for v in fixed broken; do for n in 1 2 3; do echo "==== slice $v run $n"; /usr/bin/time -f "wall %e s, memory %M KB" /tmp/verus/verus-x86-linux/verus bank/verus/slice_$v.rs || true; done; done

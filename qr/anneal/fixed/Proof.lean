@@ -211,10 +211,27 @@ private structure Holds (m : MemoryState) (p : PtrVal) (n : Nat) (t : Nat → Na
     p.offsetBytes.toNat + n < 18446744073709551616 ∧
     loadIndirectV2 m T ⟨b, p.offsetBytes.toNat + k⟩ = .ok (some (u8 (t k)))
 
-private theorem byte_ok {m : MemoryState} {b : AllocId} {a : Allocation} {o : Nat}
-    (hf : findAllocation b m.allocations = some a) (hl : a.live = true) (ho : o < a.bytes.length)
-    (hi : a.bytes[o]? ≠ some AllocByte.uninit) :
-    ∃ v, v < 256 ∧ loadIndirectV2 m T ⟨b, o⟩ = .ok (some (u8 v)) := by
+private theorem decode_byte (c : UInt8) (q : Option AllocId) :
+    decodeValV2 profileV2TargetEndian T [.init c q] = .ok (some (u8 c.toNat)) := by
+  have hc : c.toNat < 256 := c.toNat_lt
+  show (match (if (truncateBits .i8 (BitVec.ofNat 128 (c.toNat + 256 * 0)) !=
+        BitVec.ofNat 128 (c.toNat + 256 * 0)) then Except.error FaultKind.unsupported
+      else Except.ok (Val.scalar ⟨.i8, false,
+        truncateBits .i8 (BitVec.ofNat 128 (c.toNat + 256 * 0))⟩)) with
+    | Except.ok v => Except.ok (some v)
+    | Except.error k => Except.error k) = _
+  have h1 : c.toNat + 256 * 0 = c.toNat % 256 := by omega
+  rw [t8, h1, Nat.mod_mod, bne_self_eq_false]
+  rfl
+
+private theorem byte_at {m : MemoryState} {b : AllocId} {a : Allocation} {o : Nat} {c : UInt8}
+    {q : Option AllocId} (hf : findAllocation b m.allocations = some a) (hl : a.live = true)
+    (hi : a.bytes[o]? = some (.init c q)) :
+    loadIndirectV2 m T ⟨b, o⟩ = .ok (some (u8 c.toNat)) := by
+  have ho : o < a.bytes.length := by
+    by_cases h : o < a.bytes.length
+    · exact h
+    · rw [List.getElem?_eq_none (by omega)] at hi; cases hi
   have e : loadIndirectV2 m T ⟨b, o⟩ = (match readBytes m ⟨b, o⟩ 1 0 with
     | .error k => .error k
     | .ok bytes => decodeValV2 profileV2TargetEndian T bytes) := rfl
@@ -230,24 +247,22 @@ private theorem byte_ok {m : MemoryState} {b : AllocId} {a : Allocation} {o : Na
     have : a.bytes.length - o = 0 := this
     omega
   | cons x r =>
-    have hx : a.bytes[o]? = some x := by
-      have : (List.drop o a.bytes)[0]? = (x :: r)[0]? := congrArg (fun l => l[0]?) hd
-      rw [List.getElem?_drop] at this
-      exact this
+    have hx : (List.drop o a.bytes)[0]? = (x :: r)[0]? := congrArg (fun l => l[0]?) hd
+    rw [List.getElem?_drop] at hx
+    have hx : a.bytes[o]? = some x := hx
+    rw [hi] at hx; cases hx
+    exact decode_byte c q
+
+private theorem byte_ok {m : MemoryState} {b : AllocId} {a : Allocation} {o : Nat}
+    (hf : findAllocation b m.allocations = some a) (hl : a.live = true) (ho : o < a.bytes.length)
+    (hi : a.bytes[o]? ≠ some AllocByte.uninit) :
+    ∃ v, v < 256 ∧ loadIndirectV2 m T ⟨b, o⟩ = .ok (some (u8 v)) := by
+  cases hx : a.bytes[o]? with
+  | none => have := List.getElem?_eq_none_iff.mp hx; omega
+  | some x =>
     cases x with
     | uninit => exact absurd hx hi
-    | init c q =>
-      have hc : c.toNat < 256 := c.toNat_lt
-      refine ⟨c.toNat, hc, ?_⟩
-      show (match (if (truncateBits .i8 (BitVec.ofNat 128 (c.toNat + 256 * 0)) !=
-            BitVec.ofNat 128 (c.toNat + 256 * 0)) then Except.error FaultKind.unsupported
-          else Except.ok (Val.scalar ⟨.i8, false,
-            truncateBits .i8 (BitVec.ofNat 128 (c.toNat + 256 * 0))⟩)) with
-        | Except.ok v => Except.ok (some v)
-        | Except.error k => Except.error k) = _
-      have h1 : c.toNat + 256 * 0 = c.toNat % 256 := by omega
-      rw [t8, h1, Nat.mod_mod, bne_self_eq_false]
-      rfl
+    | init c q => exact ⟨c.toNat, c.toNat_lt, byte_at hf hl hx⟩
 
 private theorem init_at : ∀ (l : List AllocByte), isSliceAllInit l = true →
     ∀ i : Nat, l[i]? ≠ some AllocByte.uninit
@@ -330,13 +345,8 @@ private theorem text_holds {cm : CallerMemory} {p : PtrVal} {len : UInt64}
       obtain ⟨a, hf, hl, hb, _, hi⟩ := h1 b hp
       exact ⟨b, a, rfl, hf, hl, hb, alloc_small _ _ hcm hf, hi⟩
 
-private theorem chunks_init : ∀ n (l : List AllocByte) (vs : List Val),
-    decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) n l = .ok (some vs) →
-      isSliceAllInit l = true
-  | 0, [], _, _ => rfl
-  | 0, _ :: _, _, h => nomatch h
-  | n + 1, l, vs, h => by
-    have e : decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) (n + 1) l =
+private theorem chunks_next (n : Nat) (l : List AllocByte) :
+    decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) (n + 1) l =
       (match decodeValV2 profileV2TargetEndian T (l.take 1),
           decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) n (l.drop 1) with
         | .error k, _ => .error k
@@ -344,7 +354,14 @@ private theorem chunks_init : ∀ n (l : List AllocByte) (vs : List Val),
         | .ok none, _ => .ok none
         | _, .ok none => .ok none
         | .ok (some v), .ok (some vs) => .ok (some (v :: vs))) := rfl
-    rw [e] at h
+
+private theorem chunks_init : ∀ n (l : List AllocByte) (vs : List Val),
+    decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) n l = .ok (some vs) →
+      isSliceAllInit l = true
+  | 0, [], _, _ => rfl
+  | 0, _ :: _, _, h => nomatch h
+  | n + 1, l, vs, h => by
+    rw [chunks_next] at h
     cases hr : decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) n (l.drop 1) with
     | error k =>
       rw [hr] at h
@@ -1845,6 +1862,68 @@ private theorem item_cells {f : Nat → Nat} {n k : Nat} (hk : k < n) :
   dsimp only [u8]
   rw [b8]
 
+private def raw (f : Nat → Nat) : Nat → Nat → List AllocByte
+  | _, 0 => []
+  | s, n + 1 => .init (UInt8.ofNat (f s)) none :: raw f (s + 1) n
+
+private theorem u8_byte (v : Nat) : u8 (UInt8.ofNat v).toNat = u8 v := by
+  unfold u8
+  rw [show (UInt8.ofNat v).toNat = v % 256 from UInt8.toNat_ofNat', Nat.mod_mod]
+
+private theorem raw_get (f : Nat → Nat) : ∀ n s k, k < n →
+    (raw f s n)[k]? = some (.init (UInt8.ofNat (f (s + k))) none)
+  | 0, _, _, h => by omega
+  | _ + 1, _, 0, _ => rfl
+  | n + 1, s, k + 1, h => by
+    show (raw f (s + 1) n)[k]? = _
+    rw [raw_get f n (s + 1) k (by omega), show s + 1 + k = s + (k + 1) by omega]
+
+private theorem raw_cells (f : Nat → Nat) : ∀ n s,
+    decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) n (raw f s n) =
+      .ok (some (cells f s n))
+  | 0, _ => rfl
+  | n + 1, s => by
+    rw [chunks_next, show (raw f s (n + 1)).drop 1 = raw f (s + 1) n from rfl, raw_cells f n (s + 1),
+      show (raw f s (n + 1)).take 1 = [.init (UInt8.ofNat (f s)) none] from rfl, decode_byte, u8_byte]
+    rfl
+
+/-- There really is a call of `read` on any 19 bytes, so the promise is never empty. -/
+private theorem bytes_call (f : Nat → Nat) :
+    ∃ r, Spec.OnBytes Captured.body_1 (.array (cells f 0 19)) r := by
+  let a : Allocation := ⟨1, 0, .mut, raw f 0 19, true⟩
+  have hd : decodeValV2 profileV2TargetEndian (.array T 19) (raw f 0 19) =
+      .ok (some (.array (cells f 0 19))) := by
+    show (match decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) 19 (raw f 0 19) with
+      | .error k => Except.error k
+      | .ok none => Except.ok none
+      | .ok (some vs) => Except.ok (some (Val.array vs))) = _
+    rw [raw_cells]
+  have hm : refValidInMem (entryMemoryWithCaller ⟨[a]⟩) .shared (.array T 19) (.ptr ⟨some 1, 0, .isize⟩) =
+      .ok () := by
+    show (match decodeValV2 profileV2TargetEndian (.array T 19) (raw f 0 19) with
+      | .ok (some v) => recOwnedValidFromV2 (entryMemoryWithCaller ⟨[a]⟩) false [1] (.array T 19) v
+      | .ok none => Except.error FaultKind.undefined
+      | .error k => Except.error k) = _
+    rw [hd]; rfl
+  refine ⟨⟨[.ptr ⟨some 1, 0, .isize⟩], ⟨[a]⟩⟩, ⟨rfl, rfl, ?_, rfl, ?_⟩, _, rfl, fun k hk => ?_⟩
+  · show ((match refValidInMem (entryMemoryWithCaller ⟨[a]⟩) .shared (.array T 19)
+        (.ptr ⟨some 1, 0, .isize⟩) with
+      | .ok () => true
+      | .error _ => false) && true) = true
+    rw [hm]; rfl
+  · show ownedTreeOkV2 _ _ _ = true
+    rfl
+  · have hi : (raw f 0 19)[0 + k]? = some (.init (UInt8.ofNat (f k)) none) := by
+      rw [Nat.zero_add, raw_get f 19 0 k hk, Nat.zero_add]
+    have h : loadIndirectV2 (entryMemoryWithCaller ⟨[a]⟩) T ⟨1, (0 : UInt64).toNat + k⟩ =
+        .ok (some (u8 (f k))) := by
+      rw [← u8_byte]; exact byte_at (a := a) rfl rfl hi
+    rw [item_cells hk]
+    show (match loadIndirectV2 (entryMemoryWithCaller ⟨[a]⟩) T ⟨1, (0 : UInt64).toNat + k⟩ with
+      | .ok (some (.scalar s)) => some s.bits.toNat
+      | _ => none) = _
+    rw [h]; dsimp only [u8]; rw [b8]
+
 /-- `ROOM` must be at least 17, or the last letters are lost. -/
 private theorem every_letter_fits : 17 ≤ room := by decide
 
@@ -1867,8 +1946,8 @@ private theorem text_comes_back : Spec.textComesBack Captured.program := by
   have fits := every_letter_fits
   have hsize : n = len.toNat := by omega
   subst hsize
-  refine ⟨_, rfl, ?_⟩
-  intro r hr ptr hptr hsame
+  refine ⟨_, rfl, bytes_call f, ?_⟩
+  intro r ⟨hr, ptr, hptr, hsame⟩
   obtain ⟨p', c, ha', Hc, fuel', hrun'⟩ := read_ok r hr
   rw [ha'] at hptr
   have hp : ptr = p' := by cases hptr; rfl

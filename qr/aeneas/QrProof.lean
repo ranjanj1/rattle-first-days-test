@@ -43,7 +43,7 @@ theorem pick {c : Prop} [Decidable c] (a b : Usize) :
 theorem write_loop0_spec (text : Slice U8) (n i : Usize) (out : Array U8 19#usize)
     (hn : n.val ≤ text.length) (h17 : n.val ≤ 17) (hi : i.val ≤ n.val)
     (h0 : out.val[i.val+1]!.val <<< 4 % 256 = 0) (hl : ∀ j < i.val, letterIn out j = text.val[j]!.val) :
-    qr.write_loop0 text n out i ⦃ out' => sizeIn out' = sizeIn out ∧
+    qr.write_loop0 (text := text) (n := n) out i ⦃ out' => sizeIn out' = sizeIn out ∧
       ∀ j < n.val, letterIn out' j = text.val[j]!.val ⦄ := by
   unfold qr.write_loop0
   apply loop.spec_decr_nat (fun (_, i) => n.val - i.val) (fun (o, i) => i.val ≤ n.val ∧

@@ -127,7 +127,7 @@ holds, from byte `s` on, the `n` 32-bit numbers `f 0`, `f 1`, ... -/
 private theorem init_iff : ∀ l : List AllocByte,
     isSliceAllInit l = true ↔ ∀ i : Nat, l[i]? ≠ some AllocByte.uninit
   | [] => ⟨fun _ i => by simp, fun _ => rfl⟩
-  | .uninit :: l => ⟨fun h => nomatch h, fun h => absurd rfl (h 0)⟩
+  | .uninit :: l => ⟨fun h => (nomatch h), fun h => absurd (show (AllocByte.uninit :: l)[0]? = some AllocByte.uninit from rfl) (h 0)⟩
   | .init b p :: l => by
     have ih := init_iff l
     constructor
@@ -803,13 +803,15 @@ private theorem reads_ok {cm : CallerMemory} {p : PtrVal} {len : UInt64} {i j am
   have c3 : symObligationHoldsV2From args base (.checkVal (.arg 3) T) := ⟨_, a3, ok32 ha⟩
   have c1 : symObligationHoldsV2From args base (.checkVal (get .entry 1) T) := ⟨_, g1, ok32 fi⟩
   have cu : symObligationHoldsV2From args base (.checkVal (.conc .unit) .unit) := ⟨_, rfl, rfl⟩
+  have cp : symObligationHoldsV2From args base (.checkVal poor .bool) := ⟨_, hpoor, rfl⟩
+  have ct : symObligationHoldsV2From args base (.checkVal (.conc (.bool true)) .bool) := ⟨_, rfl, rfl⟩
   have s1 : Obs args base ([.checkVal (.conc .unit) .unit] ++ obsLt .entry 1) :=
     obs_append (obsLt_ok hw rfl rfl rfl hi hv) [_] ⟨cu, trivial⟩
   have s2 : Obs args base (obsGet .entry 1 ++ obsLt .entry 2) :=
     obs_append (obsLt_ok hw rfl rfl rfl hj hv) (obsGet .entry 1) (obsGet_ok H rfl hp hs rfl rfl hi)
   have s3 : Obs args base (obsGet .entry 2 ++
       [.checkVal (get .entry 1) T, .checkVal (.arg 3) T, .checkVal poor .bool]) :=
-    obs_append (show Obs args base [_, _, _] from ⟨c1, c3, ⟨_, hpoor, rfl⟩, trivial⟩)
+    obs_append (l2 := [_, _, _]) ⟨c1, c3, cp, trivial⟩
       (obsGet .entry 2) (obsGet_ok H rfl hp hs rfl rfl hj)
   have s4 : Obs args base
       [.checkVal (get .entry 2) T, .checkVal (.arg 3) T, .checkVal room T, .checkVal full .bool] :=
@@ -841,7 +843,7 @@ private theorem reads_ok {cm : CallerMemory} {p : PtrVal} {len : UInt64} {i j am
     obs_append (obs_append (obsLt_ok hw hm1 rfl rfl hj hv1) [_] ⟨c3, trivial⟩)
       (obsGet M1 2) (obsGet_ok H1 hm1 hp hs rfl rfl hj)
   have t4 : Obs args base (obsPut M1 2 right ++ [.checkVal (.conc (.bool true)) .bool]) :=
-    obs_append (show Obs args base [_] from ⟨⟨_, rfl, rfl⟩, trivial⟩) (obsPut M1 2 right) o2
+    obs_append (l2 := [_]) ⟨ct, trivial⟩ (obsPut M1 2 right) o2
   refine ⟨t1, lt_ev rfl rfl hi, t2, lt_ev rfl rfl hj, t3, lt_ev rfl rfl hj,
     t4, m2, .bool true, hm2, rfl, rfl, rfl, _, rfl, ?_⟩
   have := H2.total hp hs hb0

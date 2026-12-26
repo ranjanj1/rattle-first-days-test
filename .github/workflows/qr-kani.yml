@@ -1,0 +1,39 @@
+# The part of a QR code that stores the text, checked by Kani on a free GitHub machine. No secrets.
+# A refusal of the broken and the lazy version is the expected outcome; the logs are the result.
+name: qr-kani
+on:
+  push:
+    branches: [qr-kani]
+    paths: ["qr/core/**", "qr/kani/**", ".github/workflows/qr-kani.yml"]
+permissions: { contents: read }
+jobs:
+  kani:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env: { KANI_VERSION: 0.69.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Machine
+        run: grep -m1 'model name' /proc/cpuinfo; nproc; free -h; rustc --version
+      - name: Install Kani
+        run: cargo install --locked "kani-verifier@$KANI_VERSION" && cargo kani setup && kani --version
+      - name: The checked files are the code plus the same proof
+        run: for v in fixed broken lazy; do cat qr/core/qr_$v.rs qr/kani/proof.rs | cmp - qr/kani/qr_$v.rs && echo "$v same"; done; diff qr/core/qr_fixed.rs qr/core/qr_broken.rs || true
+      - name: The normal tests, and the bytes
+        run: |
+          for v in fixed broken lazy; do echo "==== $v"; QR=qr_$v.rs rustc -A warnings --test qr/core/tests.rs -o t_$v && ./t_$v || true
+          QR=qr/kani/qr_$v.rs rustc -A warnings -O qr/kani/bytes.rs -o b_$v && ./b_$v; done
+      - name: Correct code, three times
+        run: for n in 1 2 3; do echo "==== fixed run $n"; timeout 1200 /usr/bin/time -f "wall %e s, memory %M KB" kani qr/kani/qr_fixed.rs && echo "exit 0" || echo "exit $?"; done
+      - name: Broken code, three times
+        run: for n in 1 2 3; do echo "==== broken run $n"; timeout 600 /usr/bin/time -f "wall %e s, memory %M KB" kani qr/kani/qr_broken.rs && echo "exit 0" || echo "exit $?"; done
+      - name: Lazy code
+        run: timeout 600 /usr/bin/time -f "wall %e s, memory %M KB" kani qr/kani/qr_lazy.rs && echo "exit 0" || echo "exit $?"
+      - name: Broken code, which text breaks it
+        run: |
+          timeout 600 kani qr/kani/qr_broken.rs -Z concrete-playback --concrete-playback=print && echo "exit 0" || echo "exit $?"
+          cp qr/kani/qr_broken.rs replay.rs
+          timeout 600 kani replay.rs -Z concrete-playback --concrete-playback=inplace > /dev/null || true
+          echo "==== the same input, run as a normal test"; kani playback -Z concrete-playback replay.rs && echo "exit 0" || echo "exit $?"
+      - name: Controls
+        run: for f in control_limit_too_small control_all_sizes; do echo "==== $f"; timeout 1200 kani qr/kani/$f.rs && echo "exit 0" || echo "exit $?"; done

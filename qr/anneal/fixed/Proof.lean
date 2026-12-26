@@ -68,8 +68,8 @@ private theorem lt_us (a b : Nat) : evalBinOp .lt (us a) (us b) =
     .ok (.bool (decide (a % 18446744073709551616 < b % 18446744073709551616))) := by
   unfold us
   rw [(evalBinOp_cmp_eq .isize false _ _).2.2.1, dec64, dec64]
-  rw [decide_eq_decide.mpr (Int.ofNat_lt (n := a % 18446744073709551616)
-    (m := b % 18446744073709551616))]
+  rw [decide_eq_decide.mpr (show Int.ofNat (a % 18446744073709551616) <
+    Int.ofNat (b % 18446744073709551616) ↔ _ from Int.ofNat_lt)]
 
 private theorem gt_us (a b : Nat) : evalBinOp .gt (us a) (us b) =
     .ok (.bool (decide (b % 18446744073709551616 < a % 18446744073709551616))) := by
@@ -135,6 +135,9 @@ private theorem or_halves {x y : Nat} (hx : x % 16 = 0) (hy : y < 16) : x ||| y 
   rw [Nat.shiftLeft_eq, show x / 16 * 2 ^ 4 = x by omega] at h
   exact h.symm
 
+private theorem pass1 {α : Type} {t e : α} : (if (!true) = true then t else e) = e := rfl
+private theorem pass2 {α : Type} {t e : α} : (if (!true || !true) = true then t else e) = e := rfl
+
 /-! Part 2: arrays. `cells f 0 n` is the array of the bytes `f 0`, `f 1`, ..., `f (n - 1)`. -/
 
 private def cells (f : Nat → Nat) : Nat → Nat → List Val
@@ -169,11 +172,11 @@ private theorem cells_set (f : Nat → Nat) (v : Nat) : ∀ n s k, k < n →
     rw [upd_same, cells_same (f := f) n (s + 1) fun j hj => upd_ne (by omega)]
   | n + 1, s, k + 1, h => by
     have ih := cells_set f v n (s + 1) k (by omega)
-    show (match setElem? (cells f (s + 1) n) k (u8 v) with
-      | some xs => some (u8 (f s) :: xs)
-      | none => none) = some (u8 (upd f (s + (k + 1)) v s) :: cells (upd f (s + (k + 1)) v) (s + 1) n)
-    rw [ih, upd_ne (f := f) (k := s + (k + 1)) (v := v) (j := s) (by omega),
-      show s + 1 + k = s + (k + 1) by omega]
+    rw [show s + 1 + k = s + (k + 1) by omega] at ih
+    show setElem? (u8 (f s) :: cells f (s + 1) n) (k + 1) (u8 v) =
+      some (u8 (upd f (s + (k + 1)) v s) :: cells (upd f (s + (k + 1)) v) (s + 1) n)
+    rw [upd_ne (f := f) (k := s + (k + 1)) (v := v) (j := s) (by omega)]
+    simp only [setElem?, ih]
 
 private theorem cells_len (f : Nat → Nat) : ∀ n s, (cells f s n).length = n
   | 0, _ => rfl
@@ -228,8 +231,7 @@ private theorem byte_ok {m : MemoryState} {b : AllocId} {a : Allocation} {o : Na
     omega
   | cons x r =>
     have hx : a.bytes[o]? = some x := by
-      have := congrArg (fun l => l[0]?) hd
-      dsimp only at this
+      have : (List.drop o a.bytes)[0]? = (x :: r)[0]? := congrArg (fun l => l[0]?) hd
       rw [List.getElem?_drop] at this
       exact this
     cases x with
@@ -275,11 +277,9 @@ private theorem holds_of {m : MemoryState} {p : PtrVal} {n : Nat}
       | .ok (some (.scalar sv)) => sv.bits.toNat
       | _ => 0, fun k hk => ?_, fun k hk => ?_⟩
   · obtain ⟨b, a, hp, _, _, _, _, v, hv, hd⟩ := key k hk
-    dsimp only
     rw [hp]; dsimp only; rw [hd]; dsimp only [u8]; rw [b8]; omega
   · obtain ⟨b, a, hp, hf, hl, hb, hs, v, hv, hd⟩ := key k hk
     refine ⟨b, a, hp, hf, hl, hb, by omega, ?_⟩
-    dsimp only
     rw [hp]; dsimp only; rw [hd]; dsimp only [u8]; rw [b8, Nat.mod_eq_of_lt hv, Nat.mod_eq_of_lt hv]
 
 private theorem Holds.byteAt {cm : CallerMemory} {p : PtrVal} {n : Nat} {t : Nat → Nat}
@@ -370,30 +370,27 @@ private theorem chunks_init : ∀ n (l : List AllocByte) (vs : List Val),
 private theorem code_holds {cm : CallerMemory} {p : PtrVal} (hcm : validCallerMemory cm = true)
     (h : refValidInMem (entryMemoryWithCaller cm) .shared (.array T 19) (.ptr p) = .ok ()) :
     ∃ t, Holds (entryMemoryWithCaller cm) p 19 t := by
-  have e : refValidInMem (entryMemoryWithCaller cm) .shared (.array T 19) (.ptr p) =
-    (match p.allocId with
-     | none => .error .undefined
-     | some b =>
-       match findAllocation b (entryMemoryWithCaller cm).allocations with
+  obtain ⟨al, o, w⟩ := p
+  cases al with
+  | none =>
+    have h0 : (Nat.beq o.toNat 0 || true) = false := (ite_err_eq_ok h).1
+    rw [Bool.or_true] at h0; cases h0
+  | some b =>
+    have e : refValidInMem (entryMemoryWithCaller cm) .shared (.array T 19) (.ptr ⟨some b, o, w⟩) =
+      (match findAllocation b (entryMemoryWithCaller cm).allocations with
        | none => .error .undefined
        | some a =>
-         if !a.live || !isInBounds a p.offsetBytes.toNat 19 || !isAligned a p.offsetBytes.toNat 0 then
+         if !a.live || !isInBounds a o.toNat 19 || !isAligned a o.toNat 0 then
            .error .undefined
          else
-           match decodeValV2 profileV2TargetEndian (.array T 19)
-               ((a.bytes.drop p.offsetBytes.toNat).take 19) with
+           match decodeValV2 profileV2TargetEndian (.array T 19) ((a.bytes.drop o.toNat).take 19) with
            | .ok (some v) =>
              recOwnedValidFromV2 (entryMemoryWithCaller cm) false [b] (.array T 19) v
            | .ok none => .error .undefined
            | .error k => .error k) := rfl
-  rw [e] at h
-  apply holds_of
-  intro _
-  cases hp : p.allocId with
-  | none => rw [hp] at h; cases h
-  | some b =>
-    rw [hp] at h
-    dsimp only at h
+    rw [e] at h
+    apply holds_of
+    intro _
     cases hf : findAllocation b (entryMemoryWithCaller cm).allocations with
     | none => rw [hf] at h; cases h
     | some a =>
@@ -403,31 +400,31 @@ private theorem code_holds {cm : CallerMemory} {p : PtrVal} (hcm : validCallerMe
       cases hl : a.live with
       | false => rw [hl] at hg; cases hg
       | true =>
-        cases hb : isInBounds a p.offsetBytes.toNat 19 with
+        cases hb : isInBounds a o.toNat 19 with
         | false => rw [hl, hb] at hg; cases hg
         | true =>
           refine ⟨b, a, rfl, hf, hl, Nat.le_of_ble_eq_true hb, alloc_small _ _ hcm hf, ?_⟩
           have ed : decodeValV2 profileV2TargetEndian (.array T 19)
-              ((a.bytes.drop p.offsetBytes.toNat).take 19) =
-            (if !Nat.beq ((a.bytes.drop p.offsetBytes.toNat).take 19).length 19 then
+              ((a.bytes.drop o.toNat).take 19) =
+            (if !Nat.beq ((a.bytes.drop o.toNat).take 19).length 19 then
               .error .unsupported
              else match decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) 19
-                ((a.bytes.drop p.offsetBytes.toNat).take 19) with
+                ((a.bytes.drop o.toNat).take 19) with
               | .error k => .error k
               | .ok none => .ok none
               | .ok (some vs) => .ok (some (.array vs))) := rfl
           cases hc : decodeFixedChunks 1 (decodeValV2 profileV2TargetEndian T) 19
-              ((a.bytes.drop p.offsetBytes.toNat).take 19) with
+              ((a.bytes.drop o.toNat).take 19) with
           | ok o =>
             cases o with
             | some vs => exact chunks_init _ _ _ hc
             | none =>
               rw [ed, hc] at h
-              cases hq : Nat.beq ((a.bytes.drop p.offsetBytes.toNat).take 19).length 19 <;>
+              cases hq : Nat.beq ((a.bytes.drop o.toNat).take 19).length 19 <;>
                 rw [hq] at h <;> cases h
           | error k =>
             rw [ed, hc] at h
-            cases hq : Nat.beq ((a.bytes.drop p.offsetBytes.toNat).take 19).length 19 <;>
+            cases hq : Nat.beq ((a.bytes.drop o.toNat).take 19).length 19 <;>
               rw [hq] at h <;> cases h
 
 /-! Part 4: one step of the compiled program at a time. `Go .. b i l` says: from statement `i` of
@@ -618,7 +615,7 @@ private theorem op_item {x y n k : Nat} {f : Nat → Nat}
           | none => Except.error FaultKind.undefined) with
       | .error k => Except.error k
       | .ok (ty, v) => Except.ok (ty, v)) = _
-    rw [cells_len, Nat.beq_refl, index_in hk.1, ite_bool_false rfl]
+    rw [cells_len, Nat.beq_refl, index_in hk.1, pass1]
     dsimp only
     rw [cells_get f n 0 k hk.1, Nat.zero_add]
   show readPlaceV2 L l m false ⟨x, [.index y]⟩ = _
@@ -713,6 +710,7 @@ private theorem op_code {x y k : Nat} {p : PtrVal} {t : Nat → Nat}
     rw [index_in hk]
     dsimp only
     rw [Nat.mul_one]
+    rfl
   have e2 : underAlignedPlaceAlignV2 (.rawPtr .shared (.array T 19))
       [.deref, .constantIndex k (k + 1) false] = none := by
     show (match (match constantIndexOffset 19 k (k + 1) false with
@@ -742,7 +740,8 @@ private theorem op_code {x y k : Nat} {p : PtrVal} {t : Nat → Nat}
   rw [index_ok h3 h4 (by omega)]
   dsimp only
   unfold readDerefProjectedV2
-  rw [ite_bool_false rfl, show layoutOfTyV2 (.array T 19) = some ⟨19, 0⟩ from rfl]
+  rw [ite_bool_false (show isUnsizedTy (.array T 19) = false from rfl),
+    show layoutOfTyV2 (.array T 19) = some ⟨19, 0⟩ from rfl]
   dsimp only
   rw [e1]
   dsimp only
@@ -753,8 +752,12 @@ private theorem op_code {x y k : Nat} {p : PtrVal} {t : Nat → Nat}
   rw [hf]
   dsimp only
   rw [ha, hl, hi, show Nat.blt (p.offsetBytes.toNat + k) (Nat.pow 2 64) = true from
-    Nat.ble_eq_true_of_le (show p.offsetBytes.toNat + k + 1 ≤ 18446744073709551616 by omega),
-    ite_bool_false rfl, e3]
+    Nat.ble_eq_true_of_le (show p.offsetBytes.toNat + k + 1 ≤ 18446744073709551616 by omega)]
+  show (match loadPlaceLeafAtV2 m (.rawPtr .shared (.array T 19))
+      [.deref, .constantIndex k (k + 1) false] T ⟨b, p.offsetBytes.toNat + k⟩ with
+    | .error k => Except.error k
+    | .ok v => Except.ok (T, v, l, m)) = _
+  rw [e3]
 
 /-! Computing a value. -/
 
@@ -772,10 +775,20 @@ private def Rv (C : Body) (l : List LocalSlot) (m : MemoryState) (ty : MirTy) (r
 
 private theorem rv_use {o : Operand} {ty : MirTy} {v : Val}
     (h : Gives C.locals l m o ty v l1 := by
-      first | exact op_copy | exact op_move | exact op_us | exact op_u8 | exact op_unit
-        | exact op_text (by assumption) | exact op_code (by assumption))
+      first
+      | exact op_copy
+      | exact op_move
+      | exact op_us
+      | exact op_u8
+      | exact op_unit
+      | exact op_text (by assumption)
+      | exact op_code (by assumption))
     (hk : checkValV2 v ty = true := by
-      first | exact ok64 _ | exact ok8 _ | exact cells_ok _ _ | rfl) :
+      first
+      | exact ok64 _
+      | exact ok8 _
+      | exact cells_ok _ _
+      | rfl) :
     Rv C l m ty (.use o) v l1 := by
   refine ⟨?_, hk⟩
   unfold evalRvalueV2
@@ -803,7 +816,10 @@ private theorem rv_bin {op : BinOp} {a c : Operand} {ta tc ty : MirTy} {va vc v 
 private theorem rv_lt {a c : Operand} {x y : Nat}
     (ha : Gives C.locals l m a Z (us x) l1 := by first | exact op_copy | exact op_move | exact op_us)
     (hc : Gives C.locals l1 m c Z (us y) l2 := by
-      first | exact op_copy | exact op_move | exact op_us) :
+      first
+      | exact op_copy
+      | exact op_move
+      | exact op_us) :
     Rv C l m .bool (.binaryOp .lt a c)
       (.bool (decide (x % 18446744073709551616 < y % 18446744073709551616))) l2 :=
   rv_bin ha rfl hc rfl (lt_us x y) rfl rfl
@@ -811,7 +827,10 @@ private theorem rv_lt {a c : Operand} {x y : Nat}
 private theorem rv_gt {a c : Operand} {x y : Nat}
     (ha : Gives C.locals l m a Z (us x) l1 := by first | exact op_copy | exact op_move | exact op_us)
     (hc : Gives C.locals l1 m c Z (us y) l2 := by
-      first | exact op_copy | exact op_move | exact op_us) :
+      first
+      | exact op_copy
+      | exact op_move
+      | exact op_us) :
     Rv C l m .bool (.binaryOp .gt a c)
       (.bool (decide (y % 18446744073709551616 < x % 18446744073709551616))) l2 :=
   rv_bin ha rfl hc rfl (gt_us x y) rfl rfl
@@ -819,7 +838,10 @@ private theorem rv_gt {a c : Operand} {x y : Nat}
 private theorem rv_add {a c : Operand} {x y : Nat}
     (ha : Gives C.locals l m a Z (us x) l1 := by first | exact op_copy | exact op_move | exact op_us)
     (hc : Gives C.locals l1 m c Z (us y) l2 := by
-      first | exact op_copy | exact op_move | exact op_us) :
+      first
+      | exact op_copy
+      | exact op_move
+      | exact op_us) :
     Rv C l m Z (.binaryOp .add a c) (us (x + y)) l2 :=
   rv_bin ha rfl hc rfl (add_us x y) (ok64 _) rfl
 
@@ -843,7 +865,10 @@ private theorem rv_and {a c : Operand} {x : Nat}
 
 private theorem rv_or {a c : Operand} {x y : Nat}
     (ha : Gives C.locals l m a T (u8 x) l1 := by
-      first | exact op_move | exact op_u8 | exact op_item)
+      first
+      | exact op_move
+      | exact op_u8
+      | exact op_item)
     (hc : Gives C.locals l1 m c T (u8 y) l2 := by exact op_move) :
     Rv C l m T (.binaryOp .bitOr a c) (u8 ((x % 256) ||| (y % 256))) l2 :=
   rv_bin ha rfl hc rfl (or_u8 x y) (ok8 _) rfl
@@ -862,7 +887,7 @@ private theorem rv_cast {o : Operand} {s ty : MirTy} {v v' : Val} (h : Gives C.l
   dsimp only
   rw [show evalOperandToSlotV2 C.locals l m o = _ from h]
   dsimp only
-  rw [hi, mirTy_beq_refl, ite_bool_false rfl, hr]
+  rw [hi, mirTy_beq_refl, pass2, hr]
 
 private theorem rv_u8 {o : Operand} {x : Nat}
     (h : Gives C.locals l m o Z (us x) l1 := by exact op_move) :
@@ -882,7 +907,7 @@ private theorem rv_len {o : Operand} {p : PtrVal} {len : UInt64}
   dsimp only
   rw [show evalOperandToSlotV2 C.locals l m o = _ from h]
   dsimp only
-  rw [mirTy_beq_refl, ite_bool_false rfl, hv]
+  rw [mirTy_beq_refl, pass1, hv]
   dsimp only
   rw [t64]
   rfl
@@ -903,11 +928,11 @@ private theorem rv_zeros {n : Nat} (h : List.replicate n (u8 0) = cells (fun _ =
   refine ⟨?_, cells_ok _ _⟩
   unfold evalRvalueV2
   dsimp only
-  rw [mirTy_beq_refl, Nat.beq_refl, ite_bool_false rfl,
+  rw [mirTy_beq_refl, Nat.beq_refl, pass2,
     show evalOperandToSlotV2 C.locals l m (.constant ⟨T, .scalar (BitVec.ofNat 128 0)⟩) = _ from
       op_u8 (k := 0)]
   dsimp only
-  rw [mirTy_beq_refl, ite_bool_false rfl, ok8, ite_bool_false rfl, h]
+  rw [mirTy_beq_refl, pass1, ok8, pass1, h]
 
 /-! Assignments. -/
 
@@ -917,9 +942,21 @@ private theorem put (hC : MirSemantics.getElem? P.bodies d = some C) {x : Nat} {
     (h : stmtAt C b i = some (.assign ⟨x, []⟩ rv) := by rfl)
     (h1 : MirSemantics.getElem? C.locals x = some ty := by rfl)
     (hv : Rv C l m ty rv v l1 := by
-      first | exact rv_use | exact rv_lt | exact rv_gt | exact rv_add | exact rv_shr | exact rv_shl
-        | exact rv_and | exact rv_or | exact rv_xor | exact rv_u8 | exact rv_us
-        | exact rv_len (by assumption) | exact rv_ref (by assumption) | exact rv_zeros)
+      first
+      | exact rv_use
+      | exact rv_lt
+      | exact rv_gt
+      | exact rv_add
+      | exact rv_shr
+      | exact rv_shl
+      | exact rv_and
+      | exact rv_or
+      | exact rv_xor
+      | exact rv_u8
+      | exact rv_us
+      | exact rv_len (by assumption)
+      | exact rv_ref (by assumption)
+      | exact rv_zeros)
     (hp : plain l1 x = true := by rfl)
     (hs : setElem? l1 x (.immediate (some v)) = some l2 := by rfl)
     (hz : checkAssignCopyHazardV2 C.locals l m (.local x) ty rv = .ok () := by rfl) :
@@ -927,7 +964,7 @@ private theorem put (hC : MirSemantics.getElem? P.bodies d = some C) {x : Nat} {
   have hw : writePlaceDestV2 l1 m (.local x) ty v = .ok (l2, m) := by
     unfold plain at hp
     unfold writePlaceDestV2
-    rw [hv.2, ite_bool_false rfl]
+    rw [hv.2, pass1]
     dsimp only
     cases hg : MirSemantics.getElem? l1 x with
     | none => rw [hg] at hp; cases hp
@@ -949,7 +986,10 @@ private theorem put_at (hC : MirSemantics.getElem? P.bodies d = some C) {x y n k
     (h4 : MirSemantics.getElem? l y = some (.immediate (some (us k))) := by rfl)
     (h3 : MirSemantics.getElem? C.locals y = some Z := by rfl)
     (hv : Rv C l m T rv (u8 w) l1 := by
-      first | exact rv_or | exact rv_shl | exact rv_use)
+      first
+      | exact rv_or
+      | exact rv_shl
+      | exact rv_use)
     (h5 : MirSemantics.getElem? l1 x = some (.immediate (some (.array (cells f 0 n)))) := by rfl)
     (hs : setElem? l1 x (.immediate (some (.array (cells (upd f k w) 0 n)))) = some l2 := by rfl)
     (hk : k < n ∧ n < 100 := by omega)
@@ -995,7 +1035,7 @@ private theorem put_at (hC : MirSemantics.getElem? P.bodies d = some C) {x y n k
             match setElem? (cells f 0 n) idx e with
             | some vs => Except.ok (Val.array vs)
             | none => Except.error FaultKind.unsupported) = _
-    rw [cells_len, Nat.beq_refl, ite_bool_false rfl, index_in hk.1]
+    rw [cells_len, Nat.beq_refl, pass1, index_in hk.1]
     dsimp only
     rw [cells_get f n 0 k hk.1]
     dsimp only
@@ -1005,7 +1045,7 @@ private theorem put_at (hC : MirSemantics.getElem? P.bodies d = some C) {x y n k
   have hw : writePlaceDestV2 l1 m (.localProj x (.array T n) [.constantIndex k (k + 1) false]) T (u8 w) =
       .ok (l2, m) := by
     unfold writePlaceDestV2
-    rw [ok8, ite_bool_false rfl]
+    rw [ok8, pass1]
     dsimp only
     rw [h5]
     dsimp only
@@ -1114,7 +1154,7 @@ private theorem len_ (hC : MirSemantics.getElem? P.bodies d = some C) {x y b' : 
     show writePlaceDestV2 l1 m (.local y) Z (us len.toNat) = _
     unfold plain at hp
     unfold writePlaceDestV2
-    rw [ok64, ite_bool_false rfl]
+    rw [ok64, pass1]
     dsimp only
     cases hg : MirSemantics.getElem? l1 y with
     | none => rw [hg] at hp; cases hp
@@ -1145,7 +1185,7 @@ end Steps
 /-! Part 5: the promise about the bytes, without any program. -/
 
 /-- `ROOM`, read from the compiled `read`: the size of its `text` array. -/
-private def room : Nat :=
+noncomputable private def room : Nat :=
   match MirSemantics.getElem? Captured.body_1.locals 2 with
   | some (.array _ n) => n
   | _ => 0
@@ -1253,7 +1293,7 @@ private abbrev W15 (p : PtrVal) (len : UInt64) (n i k v : Nat) (f : Nat → Nat)
    is (us i), x, .immediate a, x, x, x, x, x, x, .immediate b, no, x, x, no, x, x, .immediate c,
    no, x, x, no, no, x, no, is (u8 v), is (us k), x, no, x, x, x, x, no, no, x, no]
 
-private abbrev Q0 : Program := entryProgForBody Captured.program 0
+noncomputable private abbrev Q0 : Program := entryProgForBody Captured.program 0
 private theorem c0 : MirSemantics.getElem? Q0.bodies 0 = some Captured.body_0 := rfl
 
 section Write
@@ -1282,7 +1322,11 @@ private theorem fill_loop {p : PtrVal} {i : Nat} (hcm : validCallerMemory cm = t
       refine dead c0 ?_
       refine dead c0 ?_
       refine put c0 ?_
-      iterate 5 (refine dead c0 ?_)
+      refine dead c0 ?_
+      refine dead c0 ?_
+      refine dead c0 ?_
+      refine dead c0 ?_
+      refine dead c0 ?_
       exact ret c0 hcm (done f h)
   | succ laps ih =>
     intro k v f a b c hk hn h
@@ -1460,7 +1504,10 @@ private theorem write_walk {a : Option AllocId} {o : UInt64} (hcm : validCallerM
       post (.returned ⟨.array (cells f 0 19), cm⟩)) :
     Go Q0 0 cm (entryMemoryWithCaller cm) post 0 0 (W0 ⟨a, o, .isize⟩ len) := by
   have hbig : len.toNat < 18446744073709551616 := len.toNat_lt
-  iterate 4 (refine live c0 ?_)
+  refine live c0 ?_
+  refine live c0 ?_
+  refine live c0 ?_
+  refine live c0 ?_
   refine put c0 ?_
   refine len_ c0 hv ?_
   refine dead c0 ?_
@@ -1488,16 +1535,16 @@ private abbrev R0 (p : PtrVal) : List LocalSlot :=
   [no, is (.ptr p), x, x, x, x, x, x, x, no, x, x, x, no, x, x, x, x, x, no, x, x, x, x, x, x, x,
    no, x, x, x, x, no, x, no, no, x, no, x, x]
 
-private abbrev R5 (p : PtrVal) (n : Nat) : List LocalSlot :=
+noncomputable private abbrev R5 (p : PtrVal) (n : Nat) : List LocalSlot :=
   [no, is (.ptr p), arr (fun _ => 0) room, is (us n), x, x, x, x, x, no, x, x, x, no, is .unit,
    no, x, x, x, no, x, x, x, x, x, x, x, no, x, x, x, x, no, x, no, no, x, no, x, x]
 
 /-- Before a lap of the loop in `read`. -/
-private abbrev R6 (p : PtrVal) (n i : Nat) (g : Nat → Nat) (a : Option Val) : List LocalSlot :=
+noncomputable private abbrev R6 (p : PtrVal) (n i : Nat) (g : Nat → Nat) (a : Option Val) : List LocalSlot :=
   [no, is (.ptr p), arr g room, is (us n), x, x, x, x, x, no, x, x, x, no, x, x, x, is (us i),
    no, .immediate a, x, x, x, x, x, x, x, no, x, x, x, x, no, x, no, no, x, no, x, x]
 
-private abbrev Q1 : Program := entryProgForBody Captured.program 1
+noncomputable private abbrev Q1 : Program := entryProgForBody Captured.program 1
 private theorem c1 : MirSemantics.getElem? Q1.bodies 1 = some Captured.body_1 := rfl
 private theorem room_small : room < 100 ∧ room ≤ 17 := by decide
 
@@ -1532,7 +1579,7 @@ private theorem rv_pair {C : Body} {l l1 l2 : List LocalSlot} {m : MemoryState} 
   refine ⟨?_, e2⟩
   unfold evalRvalueV2
   dsimp only
-  rw [mirTy_beq_refl, ite_bool_false rfl, args_cons h1 (args_cons h2 rfl)]
+  rw [mirTy_beq_refl, pass1, args_cons h1 (args_cons h2 rfl)]
   show (if !typedArgsMatchV2 [(Z, us n), (.array T r, .array (cells g 0 r))] [Z, .array T r] ||
       !checkValV2List [us n, .array (cells g 0 r)] [Z, .array T r] then Except.error FaultKind.unsupported
     else Except.ok (Val.tuple [us n, .array (cells g 0 r)], l2, m)) = _
@@ -1575,7 +1622,11 @@ private theorem read_loop (hcm : validCallerMemory cm = true)
       refine live c1 ?_
       refine put c1 ?_
       refine put c1 (hv := rv_pair op_move op_move) ?_
-      iterate 5 (refine dead c1 ?_)
+      refine dead c1 ?_
+      refine dead c1 ?_
+      refine dead c1 ?_
+      refine dead c1 ?_
+      refine dead c1 ?_
       exact ret c1 hcm (done g fun j hj => h j (by omega))
   | succ laps ih =>
     intro i g a hi h
@@ -1588,7 +1639,10 @@ private theorem read_loop (hcm : validCallerMemory cm = true)
     refine fork c1 (fun _ => ?_) (fun hy => ?_)
     · refine dead c1 ?_
       refine dead c1 ?_
-      iterate 4 (refine live c1 ?_)
+      refine live c1 ?_
+      refine live c1 ?_
+      refine live c1 ?_
+      refine live c1 ?_
       refine put c1 ?_
       refine put c1 ?_
       refine dead c1 ?_
@@ -1598,7 +1652,10 @@ private theorem read_loop (hcm : validCallerMemory cm = true)
       refine put c1 ?_
       refine put c1 ?_
       refine dead c1 ?_
-      iterate 4 (refine live c1 ?_)
+      refine live c1 ?_
+      refine live c1 ?_
+      refine live c1 ?_
+      refine live c1 ?_
       refine put c1 ?_
       refine put c1 ?_
       refine dead c1 ?_
@@ -1615,7 +1672,11 @@ private theorem read_loop (hcm : validCallerMemory cm = true)
       refine check c1 (hc := decide_eq_true hroom) ?_
       -- block 10
       refine put_at c1 ?_
-      iterate 5 (refine dead c1 ?_)
+      refine dead c1 ?_
+      refine dead c1 ?_
+      refine dead c1 ?_
+      refine dead c1 ?_
+      refine dead c1 ?_
       refine put c1 ?_
       refine put c1 ?_
       refine dead c1 ?_
@@ -1650,7 +1711,12 @@ private theorem read_walk (hcm : validCallerMemory cm = true)
   have hsmall : lenOf c < 256 := Nat.mod_lt _ (by decide)
   refine live c1 ?_
   refine put c1 ?_
-  iterate 6 (refine live c1 ?_)
+  refine live c1 ?_
+  refine live c1 ?_
+  refine live c1 ?_
+  refine live c1 ?_
+  refine live c1 ?_
+  refine live c1 ?_
   refine put c1 ?_
   refine put c1 ?_
   refine check c1 ?_
@@ -1660,7 +1726,9 @@ private theorem read_walk (hcm : validCallerMemory cm = true)
   refine dead c1 ?_
   refine put c1 ?_
   refine dead c1 ?_
-  iterate 3 (refine live c1 ?_)
+  refine live c1 ?_
+  refine live c1 ?_
+  refine live c1 ?_
   refine put c1 ?_
   refine put c1 ?_
   refine check c1 ?_
@@ -1672,8 +1740,12 @@ private theorem read_walk (hcm : validCallerMemory cm = true)
   refine dead c1 ?_
   refine dead c1 ?_
   refine put c1 ?_
-  iterate 3 (refine dead c1 ?_)
-  iterate 3 (refine live c1 ?_)
+  refine dead c1 ?_
+  refine dead c1 ?_
+  refine dead c1 ?_
+  refine live c1 ?_
+  refine live c1 ?_
+  refine live c1 ?_
   refine put c1 ?_
   refine put c1 ?_
   refine fork c1 (fun hy => ?_) (fun hy => ?_)
@@ -1699,18 +1771,24 @@ private theorem write_ok (q : Query) (hq : ValidEntryArgsV2 Captured.body_0 q) :
       ∃ fuel, execProgV2 Q0 fuel q fun out => ∃ f n, n ≤ 17 ∧ n ≤ len.toNat ∧
         (n = len.toNat ∨ n = room) ∧ Has f n t n ∧
         out = .returned ⟨.array (cells f 0 19), q.callerMem⟩ := by
-  have hInit := BodyCtx.initStateV2_ok_frameV2 ⟨Captured.program, 0, Captured.body_0⟩ rfl rfl hq
   obtain ⟨a, o, len, ha, hcm, hv⟩ := validEntryArgsV2_slice_u8_inv (reqMut := .shared) rfl hq
   obtain ⟨args, cm⟩ := q
   dsimp only at ha hcm hv
   subst ha
   obtain ⟨t, H⟩ := text_holds hcm hv
   refine ⟨_, len, t, rfl, H, ?_⟩
-  exact execProgV2_of_runsV2 hInit (write_walk hcm hv H fun f n h1 h2 h3 h4 => ⟨f, n, h1, h2, h3, h4, rfl⟩)
+  have hL : initLocalsLoop Captured.body_0 [.slicePtr ⟨a, o, .isize⟩ len] 0 Captured.body_0.locals =
+      W0 ⟨a, o, .isize⟩ len := rfl
+  have hInit : initStateV2 Q0 ⟨[.slicePtr ⟨a, o, .isize⟩ len], cm⟩ =
+      .ok (stateV2 (frameV2 0 0 0 (W0 ⟨a, o, .isize⟩ len)) cm (entryMemoryWithCaller cm)) := by
+    rw [← hL]
+    exact BodyCtx.initStateV2_ok_frameV2 ⟨Captured.program, 0, Captured.body_0⟩ rfl rfl hq
+  refine execProgV2_of_runsV2 hInit ?_
+  exact write_walk hcm hv H fun f n h1 h2 h3 h4 => ⟨f, n, h1, h2, h3, h4, rfl⟩
 
 private theorem ptr_inv {v : Val} (h : checkValV2 v (.ref .shared (.array T 19)) = true) :
     ∃ p, v = .ptr p := by
-  cases v <;> first | exact ⟨_, rfl⟩ | cases h
+  cases v <;> first | exact ⟨_, rfl⟩ | cases h | (rename_i a; cases a <;> cases h)
 
 private theorem read_ok (q : Query) (hq : ValidEntryArgsV2 Captured.body_1 q) :
     ∃ (p : PtrVal) (c : Nat → Nat), q.args = [.ptr p] ∧
@@ -1718,7 +1796,7 @@ private theorem read_ok (q : Query) (hq : ValidEntryArgsV2 Captured.body_1 q) :
       ∃ fuel, execProgV2 Q1 fuel q fun out => ∃ g n, n ≤ room ∧ (n = lenOf c ∨ room < lenOf c) ∧
         (∀ j, j < n → g j = letterOf c j) ∧
         out = .returned ⟨.tuple [us n, .array (cells g 0 room)], q.callerMem⟩ := by
-  have hInit := BodyCtx.initStateV2_ok_frameV2 ⟨Captured.program, 1, Captured.body_1⟩ rfl rfl hq
+  have hq' := hq
   obtain ⟨args, cm⟩ := q
   obtain ⟨hcm, hargs, hrefs, _⟩ := hq
   obtain ⟨v, rfl, hv⟩ := checkArgsMatchV2_singleton_inv
@@ -1733,7 +1811,13 @@ private theorem read_ok (q : Query) (hq : ValidEntryArgsV2 Captured.body_1 q) :
     | error e => rw [hr] at h; cases h
   obtain ⟨c, H⟩ := code_holds hcm hm
   refine ⟨p, c, rfl, H, ?_⟩
-  exact execProgV2_of_runsV2 hInit (read_walk hcm H fun g n h1 h2 h3 => ⟨g, n, h1, h2, h3, rfl⟩)
+  have hL : initLocalsLoop Captured.body_1 [.ptr p] 0 Captured.body_1.locals = R0 p := rfl
+  have hInit : initStateV2 Q1 ⟨[.ptr p], cm⟩ =
+      .ok (stateV2 (frameV2 1 0 0 (R0 p)) cm (entryMemoryWithCaller cm)) := by
+    rw [← hL]
+    exact BodyCtx.initStateV2_ok_frameV2 ⟨Captured.program, 1, Captured.body_1⟩ rfl rfl hq'
+  refine execProgV2_of_runsV2 hInit ?_
+  exact read_walk hcm H fun g n h1 h2 h3 => ⟨g, n, h1, h2, h3, rfl⟩
 
 private theorem item_cells {f : Nat → Nat} {n k : Nat} (hk : k < n) :
     Spec.item (.array (cells f 0 n)) k = some (f k % 256) := by
@@ -1769,7 +1853,8 @@ private theorem text_comes_back : Spec.textComesBack Captured.program := by
   intro r hr ptr hptr hsame
   obtain ⟨p', c, ha', Hc, fuel', hrun'⟩ := read_ok r hr
   rw [ha'] at hptr
-  cases hptr
+  have hp : ptr = p' := by cases hptr; rfl
+  rw [hp] at hsame
   obtain ⟨hpost', hterm', out', hout', _⟩ := wellFormed_and_spec_of_execV2 _ _ fuel' _ hrun'
   refine ⟨⟨out', hout'⟩, hterm', fun out' hout' => ?_⟩
   obtain ⟨g, k, hk, hlen, hg, rfl⟩ := hpost'.2 out' hout'

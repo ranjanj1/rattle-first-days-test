@@ -873,7 +873,7 @@ private theorem breaks :
   have hwalk : Walk cm [.slicePtr list 2, z 0, z 0, u 30] (Kept list 2 180) tree :=
     ⟨obsGe_ok rfl rfl rfl (by decide) hsh, _, ge_ev rfl rfl (by decide),
       fun _ => ⟨obsGe_ok rfl rfl rfl (by decide) hsh, _, ge_ev rfl rfl (by decide),
-        fun _ => reads_ok (i := 0) (amount := 30) rfl rfl rfl bal_ok (by decide) (by decide) (by decide) (by decide),
+        fun _ => reads_ok (cm := cm) (p := list) (len := 2) (i := 0) (amount := 30) (b := 1) (s := 0) (f := bal) rfl rfl rfl bal_ok (by decide) (by decide) (by decide) (by decide),
         fun h => absurd (of_decide_eq_true h) (by decide)⟩,
       fun h => absurd (of_decide_eq_true h) (by decide)⟩
   have hInit := BodyCtx.initStateV2_ok_frameV2 ⟨Captured.program, 0, Captured.body_0⟩ rfl rfl call_valid

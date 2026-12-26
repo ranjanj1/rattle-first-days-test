@@ -3,6 +3,7 @@ prelude
 import Init.Omega
 import Init.RCases
 import Init.ByCases
+import Init.Data.BitVec.Bootstrap
 import Init.Data.BitVec.Lemmas
 import Init.Data.Nat.Lemmas
 import Init.Data.List.Lemmas
@@ -104,7 +105,7 @@ private abbrev set (f : Nat → Nat) (k v : Nat) : Nat → Nat := fun j => if j 
 private theorem sum_same (f : Nat → Nat) (k v : Nat) : ∀ n, n ≤ k → sum (set f k v) n = sum f n
   | 0, _ => rfl
   | n + 1, h => by
-    have e : set f k v n = f n := if_neg (by omega)
+    have e : set f k v n = f n := ite_eq_right (by omega)
     show sum (set f k v) n + set f k v n = sum f n + f n
     rw [sum_same f k v n (by omega), e]
 
@@ -114,9 +115,9 @@ private theorem sum_set (f : Nat → Nat) (k v : Nat) :
   | n + 1, h => by
     show sum (set f k v) n + set f k v n + f k = sum f n + f n + v
     by_cases e : n = k
-    · have e' : set f k v n = v := if_pos e
+    · have e' : set f k v n = v := ite_eq_left e
       rw [e', sum_same f k v n (by omega), e]; omega
-    · have e' : set f k v n = f n := if_neg e
+    · have e' : set f k v n = f n := ite_eq_right e
       have ih := sum_set f k v n (by omega)
       rw [e']; omega
 
@@ -124,7 +125,7 @@ private theorem sum_set (f : Nat → Nat) (k v : Nat) :
 holds, from byte `s` on, the `n` 32-bit numbers `f 0`, `f 1`, ... -/
 
 private theorem init_iff : ∀ l : List AllocByte,
-    isSliceAllInit l = true ↔ ∀ i, l[i]? ≠ some .uninit
+    isSliceAllInit l = true ↔ ∀ i : Nat, l[i]? ≠ some AllocByte.uninit
   | [] => ⟨fun _ i => by simp, fun _ => rfl⟩
   | .uninit :: l => ⟨fun h => nomatch h, fun h => absurd rfl (h 0)⟩
   | .init b p :: l => by
@@ -147,19 +148,19 @@ private theorem init_split {xs : List AllocByte} {s n : Nat} :
     have := h (k * 4 + i)
     rw [List.getElem?_take, List.getElem?_drop] at this ⊢
     by_cases hi : i < 4
-    · rw [if_pos (by omega)] at this
-      rw [if_pos hi, Nat.add_assoc]; exact this
-    · rw [if_neg hi]; simp
+    · rw [ite_eq_left (by omega)] at this
+      rw [ite_eq_left hi, Nat.add_assoc]; exact this
+    · rw [ite_eq_right hi]; simp
   · intro h
     rw [init_iff]
     intro i
     rw [List.getElem?_take, List.getElem?_drop]
     by_cases hi : i < n * 4
     · have := (init_iff _).mp (h (i / 4) (by omega)) (i % 4)
-      rw [List.getElem?_take, List.getElem?_drop, if_pos (by omega)] at this
-      rw [if_pos hi]
+      rw [List.getElem?_take, List.getElem?_drop, ite_eq_left (by omega)] at this
+      rw [ite_eq_left hi]
       rwa [show s + i / 4 * 4 + i % 4 = s + i by omega] at this
-    · rw [if_neg hi]; simp
+    · rw [ite_eq_right hi]; simp
 
 private theorem init_of_bytes : ∀ {l : List AllocByte} {r : List UInt8},
     initBytes? l = some r → isSliceAllInit l = true
@@ -330,9 +331,17 @@ private theorem raw_inv {m : MemoryState} {p : PtrVal} {len : UInt64}
               cases hi : isSliceAllInit
                   ((a.bytes.drop p.offsetBytes.toNat).take (len.toNat * 4)) with
               | false =>
-                rw [hi] at h
                 cases hq : (true && Nat.blt 0 (len.toNat * 4) &&
-                  !Mutability.beq a.mutability .mut) <;> rw [hq] at h <;> cases h
+                  !Mutability.beq a.mutability .mut) with
+                | true => rw [hq] at h; cases h
+                | false =>
+                  rw [hq] at h
+                  replace h : (match (if !isSliceAllInit
+                      ((a.bytes.drop p.offsetBytes.toNat).take (len.toNat * 4)) then
+                      Except.error FaultKind.undefined else Except.ok (Val.slicePtr p len)) with
+                    | .error k => Except.error k
+                    | .ok _ => .ok ()) = Except.ok () := h
+                  rw [hi] at h; cases h
               | true =>
                 refine ⟨b, a, rfl, hf, hl, fun h0 => ?_, Nat.le_of_ble_eq_true hb, ha, hi⟩
                 cases hm : a.mutability with
@@ -358,12 +367,10 @@ private theorem holds_start {m : MemoryState} {b : AllocId} {s n : Nat} {a : All
     | .ok (some (.scalar sv)) => sv.bits.toNat
     | _ => 0, ⟨a, hf, hl, hm, hb, hc, ha⟩, fun k hk => ?_, fun k hk => ?_⟩
   · obtain ⟨v, hv, hd⟩ := key k hk
-    dsimp only
     rw [hd]
     dsimp only
     rw [bits (by omega)]
   · obtain ⟨v, hv, hd⟩ := key k hk
-    dsimp only
     rw [hd]
     dsimp only
     rw [bits (by omega)]; exact hv
@@ -458,17 +465,17 @@ private theorem Holds.writeAt {m b s n f} (H : Holds m b s n f) {k v : Nat} (hk 
         by rw [h4]; exact hc, ?_⟩, fun j hj => ?_, fun j hj => ?_⟩
       · unfold isAligned at ha ⊢; rw [h1]; exact ha
       · by_cases e : j = k
-        · rw [show set f k v j = v from if_pos e, e,
+        · rw [show set f k v j = v from ite_eq_left e, e,
             loadIndirectV2_storeIndirectV2_same (lay := ⟨4, 2⟩) rfl henc hlen hst]
           exact hdec
-        · rw [show set f k v j = f j from if_neg e,
+        · rw [show set f k v j = f j from ite_eq_right e,
             loadIndirectV2_storeIndirectV2_disjoint (rLay := ⟨4, 2⟩) rfl henc
               (Or.inr (by show s + k * 4 + bs.length ≤ s + j * 4 ∨ s + j * 4 + 4 ≤ s + k * 4; omega))
               hst]
           exact H.read j hj
       · by_cases e : j = k
-        · rw [show set f k v j = v from if_pos e]; exact hv
-        · rw [show set f k v j = f j from if_neg e]; exact H.small j hj
+        · rw [show set f k v j = v from ite_eq_left e]; exact hv
+        · rw [show set f k v j = f j from ite_eq_right e]; exact H.small j hj
 
 /-! Part 4: what the caller sees afterwards, and the total in the promise. -/
 
@@ -610,6 +617,7 @@ private abbrev reads : SymTreeV2 :=
 private abbrev tree : SymTreeV2 :=
   .splitBool (geLen 1) (obsGe 1) (.splitBool (geLen 2) (obsGe 2) reads no) no
 
+set_option maxRecDepth 100000 in
 private theorem tree_ok : symExecTreeV2 Captured.body_0 SymCutConfigV2.empty 400
     (initSymFrameV2 0 Captured.body_0) [] = .ok tree := rfl
 
@@ -693,7 +701,7 @@ private theorem at_ev (H : Holds m b s len.toNat f) (hm : sm.evalFrom args base 
   show valSliceDynElemPtr? m T (.slicePtr p len) (z i) = _
   rw [e, bits (Nat.lt_trans hi len.toNat_lt), H.addr hp hs hi]
   dsimp only
-  exact if_pos (Nat.ble_eq_true_of_le (H.off hi).1)
+  exact ite_eq_left (Nat.ble_eq_true_of_le (H.off hi).1)
 
 private theorem get_ev (H : Holds m b s len.toNat f) (hm : sm.evalFrom args base = some m)
     (hp : p.allocId = some b) (hs : p.offsetBytes.toNat = s)
@@ -789,35 +797,53 @@ private theorem reads_ok {cm : CallerMemory} {p : PtrVal} {len : UInt64} {i j am
     (lt_num (w := .i32) fi ha (by omega) (by omega))
   have hfull := bin g2 hroom
     (gt_num (w := .i32) fj (show 4294967295 - amount < 4294967296 by omega) (by omega) (by omega))
-  refine ⟨obs_append (obsLt_ok hw rfl rfl rfl hi hv) _ ⟨⟨_, rfl, rfl⟩, trivial⟩, lt_ev rfl rfl hi,
-    obs_append (obsLt_ok hw rfl rfl rfl hj hv) _ (obsGet_ok H rfl hp hs rfl rfl hi), lt_ev rfl rfl hj,
-    obs_append ⟨⟨_, g1, ok32 fi⟩, ⟨_, rfl, ok32 ha⟩, ⟨_, hpoor, rfl⟩, trivial⟩ _
-      (obsGet_ok H rfl hp hs rfl rfl hj),
-    _, hpoor, fun h1 => ?_, fun _ => hno⟩
+  let args : List Val := [.slicePtr p len, z i, z j, u amount]
+  let base := entryMemoryWithCaller cm
+  have a3 : (SymValV2.arg 3).evalFrom args base = some (u amount) := rfl
+  have c3 : symObligationHoldsV2From args base (.checkVal (.arg 3) T) := ⟨_, a3, ok32 ha⟩
+  have c1 : symObligationHoldsV2From args base (.checkVal (get .entry 1) T) := ⟨_, g1, ok32 fi⟩
+  have cu : symObligationHoldsV2From args base (.checkVal (.conc .unit) .unit) := ⟨_, rfl, rfl⟩
+  have s1 : Obs args base ([.checkVal (.conc .unit) .unit] ++ obsLt .entry 1) :=
+    obs_append (obsLt_ok hw rfl rfl rfl hi hv) [_] ⟨cu, trivial⟩
+  have s2 : Obs args base (obsGet .entry 1 ++ obsLt .entry 2) :=
+    obs_append (obsLt_ok hw rfl rfl rfl hj hv) (obsGet .entry 1) (obsGet_ok H rfl hp hs rfl rfl hi)
+  have s3 : Obs args base (obsGet .entry 2 ++
+      [.checkVal (get .entry 1) T, .checkVal (.arg 3) T, .checkVal poor .bool]) :=
+    obs_append (show Obs args base [_, _, _] from ⟨c1, c3, ⟨_, hpoor, rfl⟩, trivial⟩)
+      (obsGet .entry 2) (obsGet_ok H rfl hp hs rfl rfl hj)
+  have s4 : Obs args base
+      [.checkVal (get .entry 2) T, .checkVal (.arg 3) T, .checkVal room T, .checkVal full .bool] :=
+    ⟨⟨_, g2, ok32 fj⟩, c3, ⟨_, hroom, ok32 (by omega)⟩, ⟨_, hfull, rfl⟩, trivial⟩
+  refine ⟨s1, lt_ev rfl rfl hi, s2, lt_ev rfl rfl hj, s3, _, hpoor, fun h1 => ?_, fun _ => hno⟩
   have h1 : ¬ f i < amount := of_decide_eq_false h1
-  refine ⟨⟨⟨_, g2, ok32 fj⟩, ⟨_, rfl, ok32 ha⟩, ⟨_, hroom, ok32 (by omega)⟩, ⟨_, hfull, rfl⟩, trivial⟩,
-    _, hfull, fun h2 => ?_, fun _ => hno⟩
+  refine ⟨s4, _, hfull, fun h2 => ?_, fun _ => hno⟩
   have h2 : ¬ 4294967295 - amount < f j := of_decide_eq_false h2
   -- the first write
   have hleft : left.evalFrom [.slicePtr p len, z i, z j, u amount] (entryMemoryWithCaller cm) =
       some (u (f i - amount)) := bin g1 rfl (sub_num fi (by omega))
-  obtain ⟨o1, m1, hm1, H1⟩ := put_ok H rfl hp hs rfl (x := 1) rfl hi hleft (by omega)
+  obtain ⟨o1, m1, hm1, H1⟩ := put_ok (sm := .entry) (x := 1) H rfl hp hs rfl rfl hi hleft (by omega)
   have hv1 := H1.valid hp hs rfl .mut
   have g3 := get_ev (x := 2) H1 hm1 hp hs rfl rfl hj
   have le : set f i (f i - amount) j + amount < 4294967296 := by
     by_cases e : j = i
-    · rw [show set f i (f i - amount) j = f i - amount from if_pos e]; omega
-    · rw [show set f i (f i - amount) j = f j from if_neg e]; omega
+    · rw [show set f i (f i - amount) j = f i - amount from ite_eq_left e]; omega
+    · rw [show set f i (f i - amount) j = f j from ite_eq_right e]; omega
   -- the second write
   have hright : right.evalFrom [.slicePtr p len, z i, z j, u amount] (entryMemoryWithCaller cm) =
       some (u (set f i (f i - amount) j + amount)) := bin g3 rfl (add_num le)
-  obtain ⟨o2, m2, hm2, H2⟩ := put_ok H1 hm1 hp hs rfl (x := 2) rfl hj hright le
-  refine ⟨obs_append (obsLt_ok hw rfl rfl rfl hi hv) _
-      ⟨⟨_, rfl, rfl⟩, ⟨_, g1, ok32 fi⟩, ⟨_, rfl, ok32 ha⟩, trivial⟩, lt_ev rfl rfl hi,
-    obs_append (obsLt_ok hw hm1 rfl rfl hj hv1) _ o1, lt_ev rfl rfl hj,
-    obs_append (obs_append (obsLt_ok hw hm1 rfl rfl hj hv1) _ ⟨⟨_, rfl, ok32 ha⟩, trivial⟩) _
-      (obsGet_ok H1 hm1 hp hs rfl rfl hj), lt_ev rfl rfl hj,
-    obs_append ⟨⟨_, rfl, rfl⟩, trivial⟩ _ o2, m2, .bool true, hm2, rfl, rfl, rfl, _, rfl, ?_⟩
+  obtain ⟨o2, m2, hm2, H2⟩ := put_ok (x := 2) H1 hm1 hp hs rfl rfl hj hright le
+  have t1 : Obs args base ([.checkVal (.conc .unit) .unit, .checkVal (get .entry 1) T,
+      .checkVal (.arg 3) T] ++ obsLt .entry 1) :=
+    obs_append (obsLt_ok hw rfl rfl rfl hi hv) [_, _, _] ⟨cu, c1, c3, trivial⟩
+  have t2 : Obs args base (obsPut .entry 1 left ++ obsLt M1 2) :=
+    obs_append (obsLt_ok hw hm1 rfl rfl hj hv1) (obsPut .entry 1 left) o1
+  have t3 : Obs args base (obsGet M1 2 ++ ([.checkVal (.arg 3) T] ++ obsLt M1 2)) :=
+    obs_append (obs_append (obsLt_ok hw hm1 rfl rfl hj hv1) [_] ⟨c3, trivial⟩)
+      (obsGet M1 2) (obsGet_ok H1 hm1 hp hs rfl rfl hj)
+  have t4 : Obs args base (obsPut M1 2 right ++ [.checkVal (.conc (.bool true)) .bool]) :=
+    obs_append (show Obs args base [_] from ⟨⟨_, rfl, rfl⟩, trivial⟩) (obsPut M1 2 right) o2
+  refine ⟨t1, lt_ev rfl rfl hi, t2, lt_ev rfl rfl hj, t3, lt_ev rfl rfl hj,
+    t4, m2, .bool true, hm2, rfl, rfl, rfl, _, rfl, ?_⟩
   have := H2.total hp hs hb0
   rwa [same_total f hi hj (by omega)] at this
 

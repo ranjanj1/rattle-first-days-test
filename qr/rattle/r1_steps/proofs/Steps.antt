@@ -1,0 +1,127 @@
+-- What each step of the program does to the half bytes. Nothing here speaks of the code itself.
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.qr.specs use AreIn, AreRead, Written, pair
+from native.Bits use bit_and-eq-zero, bit_and-two-pow-sub-one, bit_or-eq-add
+from native.List use
+    ext_get_or, get_elem?, get_or, get_or-set-ne, get_or-set_same, get_or-take, length, length-set,
+    lengths, set, take
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- An index reads what `get_or` gives.
+pub here : (xs : List ℕ) (i : ℕ) {x : ℕ} → get_elem? xs i ≡ some x → get_or xs i 0 ≡ x
+here [] i found = grind_qf
+here (_ ∷ _) zero found = grind_qf
+here (_ ∷ xs) (suc i) found = here xs i found
+
+-- Two half bytes that share no bit: `|` is `+`.
+pub join : (a b : ℕ) → a % 16 ≡ 0 → b < 16 → bit_or a b ≡ a + b
+join a b free small = bit_or-eq-add a b (bit_and-eq-zero 4 a b free small)
+
+-- A write at one place leaves the others.
+pub kept : (xs : List ℕ) (i j v : ℕ) → j ≢ i → get_or (set xs i v) j 0 ≡ get_or xs j 0
+kept xs i j v other = get_or-set-ne xs i j v 0 λ e. other (sym e)
+
+-- One turn of the loop that stores the letters.
+pub store : (out text new : List ℕ) (n i p q next a t : ℕ)
+    → p ≡ i + 1
+    → q ≡ i + 2
+    → next ≡ i + 1
+    → q < length out
+    → get_elem? out p ≡ some a
+    → get_elem? text i ≡ some t
+    → t < 256
+    → new ≡ set (set out p (bit_or a (t / 16))) q (t * 16 % 256)
+    → get_or out 0 0 % 16 ≡ n / 16
+    → get_or out 1 0 / 16 ≡ n % 16
+    → AreIn out text i
+    → get_or out (i + 1) 0 % 16 ≡ 0
+    → (get_or new 0 0 % 16 ≡ n / 16)
+      × (get_or new 1 0 / 16 ≡ n % 16)
+      × AreIn new text next
+      × (get_or new (next + 1) 0 % 16 ≡ 0)
+store out text new n i p q next a t ep eq en inside at_p at_i small is size0 size1 before free =
+    let was : get_or out p 0 ≡ a = here out p at_p in
+    let letter : get_or text i 0 ≡ t = here text i at_i in
+    let empty : a % 16 ≡ 0 = grind only (was, free, ep) in
+    let first = set out p (bit_or a (t / 16)) in
+    let other : (j : ℕ) → j ≢ p → j ≢ q → get_or new j 0 ≡ get_or out j 0 = λ j not_p not_q.
+        rw is (kept first q j _ not_q ∙ kept out p j _ not_p) in
+    let at_first : get_or new p 0 ≡ a + t / 16 =
+      rw is (kept first q p _ omega ∙ get_or-set_same out p _ 0 omega
+        ∙ join a (t / 16) empty (omega only small)) in
+    let at_second : get_or new q 0 ≡ t * 16 % 256 =
+      rw is (get_or-set_same first q _ 0 (omega (length-set out p (bit_or a (t / 16))))) in
+    let high : (j : ℕ) → j ≢ q → get_or new j 0 / 16 ≡ get_or out j 0 / 16 = λ j not_q.
+        let cases : (j ≡ p) ⊎ (j ≢ p) = omega only in
+        elim cases [
+          | inl e ↦ rw e (omega only (at_first, was, empty, small))
+          | inr not_p ↦ ap (λ x. x / 16) (other j not_p not_q)
+        ] in
+    (ap (λ x. x % 16) (other 0 omega omega) ∙ size0,
+      high 1 omega ∙ size1,
+      λ j within.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (within, en) in
+        elim cases [
+          | inl less ↦
+              (ap (λ x. x % 16) (other (j + 1) omega omega) ∙ (before j less).0,
+                high (j + 2) omega ∙ (before j less).1)
+          | inr e ↦ grind only (e, ep, eq, letter, at_first, at_second, empty, small)
+        ],
+      grind only (en, eq, at_second))
+
+-- One turn of the loop that fills the rest.
+pub fill : (out text : List ℕ) (n k v : ℕ) → n + 2 ≤ k → Written out text n → Written (set out k v) text n
+fill out text n k v after before =
+    (ap (λ x. x % 16) (kept out k 0 v omega) ∙ before.0,
+      ap (λ x. x / 16) (kept out k 1 v omega) ∙ before.1,
+      λ i within.
+        (ap (λ x. x % 16) (kept out k (i + 1) v omega) ∙ (before.2 i within).0,
+          ap (λ x. x / 16) (kept out k (i + 2) v omega) ∙ (before.2 i within).1))
+
+-- One turn of the loop that reads the letters.
+pub fetch : (code text new : List ℕ) (i p q next a b : ℕ)
+    → p ≡ i + 1
+    → q ≡ i + 2
+    → next ≡ i + 1
+    → i < length text
+    → get_elem? code p ≡ some a
+    → get_elem? code q ≡ some b
+    → b < 256
+    → new ≡ set text i (bit_or (a * 16 % 256) (b / 16))
+    → AreRead code text i
+    → AreRead code new next
+fetch code text new i p q next a b ep eq en inside at_p at_q small is before j within =
+    let high : get_or code p 0 ≡ a = here code p at_p in
+    let low : get_or code q 0 ≡ b = here code q at_q in
+    let both : bit_or (a * 16 % 256) (b / 16) ≡ 16 * (a % 16) + b / 16 =
+      join (a * 16 % 256) (b / 16) (omega only) (omega only small) ∙ omega only in
+    let cases : (j < i) ⊎ (j ≡ i) = omega only (within, en) in
+    elim cases [
+      | inl less ↦ rw is (kept text i j _ omega ∙ before j less)
+      | inr e ↦ rw (is, e) (get_or-set_same text i _ 0 inside ∙ both ∙ grind only (high, low, ep, eq))
+    ]
+
+-- The length that `read` finds.
+pub size_of : (code : List ℕ) (a b : ℕ)
+    → get_elem? code 0 ≡ some a
+    → get_elem? code 1 ≡ some b
+    → b < 256
+    → bit_or (bit_and a 15 * 16 % 256) (b / 16) ≡ pair code 0
+size_of code a b at0 at1 small =
+    join (bit_and a 15 * 16 % 256) (b / 16) (omega only) (omega only small)
+    ∙ omega only (bit_and-two-pow-sub-one 4 a, here code 0 at0, here code 1 at1)
+
+-- What `read` gives back is the text.
+pub back : (code text buffer : List ℕ) (n : ℕ)
+    → n ≡ length text
+    → n ≤ length buffer
+    → Written code text n
+    → AreRead code buffer n
+    → take n buffer ≡ text
+back code text buffer n whole room written are_read =
+    ext_get_or 0 (take n buffer) text (omega lengths) λ i within.
+        let less : i < n = omega lengths in
+        get_or-take n buffer i 0 less ∙ are_read i less ∙ grind only (written.2 i less)

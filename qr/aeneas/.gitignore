@@ -1,0 +1,4 @@
+/Qr.lean
+/lean-toolchain
+.lake/
+/lake-manifest.json

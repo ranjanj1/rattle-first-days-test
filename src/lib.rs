@@ -25,7 +25,7 @@ pub fn days_in_month(year: i32, month: i32) -> i32 {
 pub fn date_from_day(number: i32) -> Date {
     // Four years are always 366 + 365 + 365 + 365 = 1461 days.
     let rest = number % 1461;
-    let (years, mut left) = if rest < 366 {
+    let (years, mut left) = if rest < 365 {
         (0, rest)
     } else {
         (1 + (rest - 366) / 365, (rest - 366) % 365)

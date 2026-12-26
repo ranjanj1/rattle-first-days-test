@@ -23,8 +23,14 @@ proof fn change_one(s: Seq<u32>, i: int, v: u32)
     }
 }
 
-pub fn transfer(balances: &mut Vec<u32>, from: usize, to: usize, amount: u32) -> (done: bool)
-    ensures total(final(balances)@) == total(old(balances)@),
+pub fn transfer(
+    balances: &mut [u32],
+    from: usize,
+    to: usize,
+    amount: u32,
+) -> (done: bool)
+    ensures
+        total(final(balances)@) == total(old(balances)@),
 {
     if from >= balances.len() || to >= balances.len() {
         return false;
@@ -35,8 +41,10 @@ pub fn transfer(balances: &mut Vec<u32>, from: usize, to: usize, amount: u32) ->
         return false;
     }
     proof {
-        change_one(balances@, from as int, (sender - amount) as u32);
-        change_one(balances@.update(from as int, (sender - amount) as u32), to as int, (receiver + amount) as u32);
+        let left = (sender - amount) as u32;
+        let once = balances@.update(from as int, left);
+        change_one(balances@, from as int, left);
+        change_one(once, to as int, (receiver + amount) as u32);
     }
     balances[from] = sender - amount;
     balances[to] = receiver + amount;

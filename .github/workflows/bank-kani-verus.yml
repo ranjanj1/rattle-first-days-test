@@ -24,7 +24,7 @@ jobs:
       - run: grep -m1 'model name' /proc/cpuinfo; nproc
       - run: cargo install --locked "kani-verifier@$KANI_VERSION" && cargo kani setup
       - run: |
-          for v in fixed broken; do for n in 1 2 3; do echo "==== $v run $n"; /usr/bin/time -f "wall %e s, memory %M KB" kani bank/kani/bank_$v.rs || true; done; done
+          for v in fixed broken; do for n in 1 2 3; do echo "==== $v run $n"; /usr/bin/time -f "wall %e s, memory %M KB" kani bank/kani/bank_$v.rs || true; done; done; echo "==== broken, which numbers"; kani bank/kani/bank_broken.rs -Z concrete-playback --concrete-playback=print
   verus:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

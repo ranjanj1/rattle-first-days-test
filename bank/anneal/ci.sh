@@ -5,7 +5,7 @@ OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
 TC=$(ls -d ~/.cache/anneal/toolchain/*/ | head -1)
 for v in $(cat VERSIONS); do
   echo "==== $v"
-  /usr/bin/time -v cargo anneal verify --request $v/request.json --artifacts "$OUT/$v" --export-lean-lib 2>&1 | tee "$OUT/$v.log"
+  /usr/bin/time -v cargo anneal verify --lean-memory-mb 12000 --request $v/request.json --artifacts "$OUT/$v" --export-lean-lib 2>&1 | tee "$OUT/$v.log"
   ( time LEAN_PATH="$TC/share/anneal/prebuilt/lib:$OUT/$v/lean-lib" timeout 900 "$TC/lean/bin/lean" "$v/Proof.lean" ) > "$OUT/lean-$v.txt" 2>&1
   tail -c 6000 "$OUT/lean-$v.txt"
 done

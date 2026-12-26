@@ -21,7 +21,10 @@ jobs:
       - run: /tmp/verus/verus-x86-linux/verus --version
       - name: proof
         run: |
-          for v in fixed broken lazy; do for n in 1 2 3; do echo "==== $v run $n"; /usr/bin/time -f "wall %e s, memory %M KB" /tmp/verus/verus-x86-linux/verus --crate-type=lib --no-cheating qr/verus/qr_$v.rs || true; done; done
+          for v in fixed broken lazy lazy_honest; do for n in 1 2 3; do echo "==== $v run $n"; /usr/bin/time -f "wall %e s, memory %M KB" /tmp/verus/verus-x86-linux/verus --crate-type=lib --no-cheating qr/verus/qr_$v.rs || true; done; done
+      - name: extra, not part of the result
+        run: |
+          for v in broken_16_letters room_too_big any_size; do echo "==== extra $v"; /usr/bin/time -f "wall %e s, memory %M KB" /tmp/verus/verus-x86-linux/verus --crate-type=lib --no-cheating qr/verus/extra/$v.rs || true; done
       - name: same bytes as the original
         run: |
           mkdir -p /tmp/b && cd /tmp/b

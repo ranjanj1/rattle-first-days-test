@@ -373,7 +373,7 @@ private theorem code_holds {cm : CallerMemory} {p : PtrVal} (hcm : validCallerMe
   obtain ⟨al, o, w⟩ := p
   cases al with
   | none =>
-    have h0 : (Nat.beq o.toNat 0 || true) = false := (ite_err_eq_ok h).1
+    have h0 : (Nat.beq o.toNat 0 || true) = false := (V2Memory.Internal.ite_err_eq_ok h).1
     rw [Bool.or_true] at h0; cases h0
   | some b =>
     have e : refValidInMem (entryMemoryWithCaller cm) .shared (.array T 19) (.ptr ⟨some b, o, w⟩) =
@@ -396,7 +396,7 @@ private theorem code_holds {cm : CallerMemory} {p : PtrVal} (hcm : validCallerMe
     | some a =>
       rw [hf] at h
       dsimp only at h
-      obtain ⟨hg, h⟩ := ite_err_eq_ok h
+      obtain ⟨hg, h⟩ := V2Memory.Internal.ite_err_eq_ok h
       cases hl : a.live with
       | false => rw [hl] at hg; cases hg
       | true =>
@@ -515,9 +515,9 @@ private theorem dead (hC : MirSemantics.getElem? P.bodies d = some C) {x : Nat}
 
 /-! Reading an operand. -/
 
-private def Gives (L : List MirTy) (l : List LocalSlot) (m : MemoryState) (o : Operand) (ty : MirTy)
-    (v : Val) (l1 : List LocalSlot) : Prop :=
-  evalOperandToSlotV2 L l m o = .ok (ty, some v, l1, m)
+private structure Gives (L : List MirTy) (l : List LocalSlot) (m : MemoryState) (o : Operand)
+    (ty : MirTy) (v : Val) (l1 : List LocalSlot) : Prop where
+  eq : evalOperandToSlotV2 L l m o = .ok (ty, some v, l1, m)
 
 variable {L : List MirTy}
 
@@ -525,6 +525,7 @@ private theorem op_copy {x : Nat} {ty : MirTy} {v : Val}
     (h1 : MirSemantics.getElem? L x = some ty := by rfl)
     (h2 : MirSemantics.getElem? l x = some (.immediate (some v)) := by rfl)
     (h3 : isSupportedV2LocalTy ty = true := by rfl) : Gives L l m (.copy ⟨x, []⟩) ty v l := by
+  refine ⟨?_⟩
   show readPlaceV2 L l m false ⟨x, []⟩ = _
   unfold readPlaceV2
   dsimp only
@@ -539,6 +540,7 @@ private theorem op_move {x : Nat} {ty : MirTy} {v : Val}
     (h3 : isSupportedV2LocalTy ty = true := by rfl)
     (h4 : setElem? l x (liveUninitSlot ty) = some l1 := by rfl) :
     Gives L l m (.move ⟨x, []⟩) ty v l1 := by
+  refine ⟨?_⟩
   show readPlaceV2 L l m true ⟨x, []⟩ = _
   unfold readPlaceV2
   dsimp only
@@ -558,6 +560,7 @@ private theorem op_const {w : IntWidth} {s : Bool} {k : Nat}
       else Except.ok (Val.scalar ⟨w, s, truncateBits w (BitVec.ofNat 128 k)⟩)) = _
     rw [h, bne_self_eq_false]
     rfl
+  refine ⟨?_⟩
   show (match evalConstLit (.int w s) (.scalar (BitVec.ofNat 128 k)) with
     | .ok v => Except.ok (MirTy.int w s, some v, l, m)
     | .error k => Except.error k) = _
@@ -579,7 +582,7 @@ private theorem op_four :
     Gives L l m (.constant ⟨.int .i32 true, .scalar (BitVec.ofNat 128 4)⟩) (.int .i32 true) four l :=
   op_const (truncateBits_of_toNat_lt (by decide))
 
-private theorem op_unit : Gives L l m (.constant ⟨.unit, .zeroSized⟩) .unit .unit l := rfl
+private theorem op_unit : Gives L l m (.constant ⟨.unit, .zeroSized⟩) .unit .unit l := ⟨rfl⟩
 
 private theorem index_ok {y k : Nat} (h1 : MirSemantics.getElem? L y = some Z)
     (h2 : MirSemantics.getElem? l y = some (.immediate (some (us k))))
@@ -618,6 +621,7 @@ private theorem op_item {x y n k : Nat} {f : Nat → Nat}
     rw [cells_len, Nat.beq_refl, index_in hk.1, pass1]
     dsimp only
     rw [cells_get f n 0 k hk.1, Nat.zero_add]
+  refine ⟨?_⟩
   show readPlaceV2 L l m false ⟨x, [.index y]⟩ = _
   unfold readPlaceV2
   dsimp only
@@ -671,6 +675,7 @@ private theorem op_text {x y k : Nat} {p : PtrVal} {len : UInt64} {t : Nat → N
     dsimp only
     rw [Nat.mul_one, hl, hi, ha]
     rfl
+  refine ⟨?_⟩
   show readPlaceV2 L l m false ⟨x, [.deref, .index y]⟩ = _
   unfold readPlaceV2
   dsimp only
@@ -729,6 +734,7 @@ private theorem op_code {x y k : Nat} {p : PtrVal} {t : Nat → Nat}
     unfold loadPlaceLeafAtV2
     rw [e2]
     exact hd
+  refine ⟨?_⟩
   show readPlaceV2 L l m false ⟨x, [.deref, .index y]⟩ = _
   unfold readPlaceV2
   dsimp only
@@ -764,14 +770,23 @@ private theorem op_code {x y k : Nat} {p : PtrVal} {t : Nat → Nat}
 private theorem prim {o : Operand} {ty : MirTy} {v : Val} (h : Gives L l m o ty v l1)
     (hp : isPrimitiveReadableTy ty = true) : evalPrimitiveOperandV2 L l m o = .ok (v, l1, m) := by
   unfold evalPrimitiveOperandV2
-  rw [show evalOperandToSlotV2 L l m o = _ from h]
+  rw [h.eq]
   dsimp only
   rw [hp]
   rfl
 
-private def Rv (C : Body) (l : List LocalSlot) (m : MemoryState) (ty : MirTy) (rv : Rvalue) (v : Val)
-    (l1 : List LocalSlot) : Prop :=
-  evalRvalueV2 C.locals l m ty rv C.vtables = .ok (v, l1, m) ∧ checkValV2 v ty = true
+private structure Rv (C : Body) (l : List LocalSlot) (m : MemoryState) (ty : MirTy) (rv : Rvalue)
+    (v : Val) (l1 : List LocalSlot) : Prop where
+  eq : evalRvalueV2 C.locals l m ty rv C.vtables = .ok (v, l1, m)
+  ok : checkValV2 v ty = true
+
+private structure Fits (v : Val) (ty : MirTy) : Prop where
+  ok : checkValV2 v ty = true
+private theorem fits8 {n : Nat} : Fits (u8 n) T := ⟨ok8 n⟩
+private theorem fits64 {n : Nat} : Fits (us n) Z := ⟨ok64 n⟩
+private theorem fits_cells {f : Nat → Nat} {n : Nat} : Fits (.array (cells f 0 n)) (.array T n) :=
+  ⟨cells_ok f n⟩
+private theorem fits_unit : Fits .unit .unit := ⟨rfl⟩
 
 private theorem rv_use {o : Operand} {ty : MirTy} {v : Val}
     (h : Gives C.locals l m o ty v l1 := by
@@ -783,17 +798,17 @@ private theorem rv_use {o : Operand} {ty : MirTy} {v : Val}
       | exact op_unit
       | exact op_text (by assumption)
       | exact op_code (by assumption))
-    (hk : checkValV2 v ty = true := by
+    (hk : Fits v ty := by
       first
-      | exact ok64 _
-      | exact ok8 _
-      | exact cells_ok _ _
-      | rfl) :
+      | exact fits64
+      | exact fits8
+      | exact fits_unit
+      | exact fits_cells) :
     Rv C l m ty (.use o) v l1 := by
-  refine ⟨?_, hk⟩
+  refine ⟨?_, hk.ok⟩
   unfold evalRvalueV2
   dsimp only
-  rw [show evalOperandToSlotV2 C.locals l m o = _ from h]
+  rw [h.eq]
   dsimp only
   rw [mirTy_beq_refl]
   rfl
@@ -885,7 +900,7 @@ private theorem rv_cast {o : Operand} {s ty : MirTy} {v v' : Val} (h : Gives C.l
   refine ⟨?_, hk⟩
   unfold evalRvalueV2
   dsimp only
-  rw [show evalOperandToSlotV2 C.locals l m o = _ from h]
+  rw [h.eq]
   dsimp only
   rw [hi, mirTy_beq_refl, pass2, hr]
 
@@ -905,7 +920,7 @@ private theorem rv_len {o : Operand} {p : PtrVal} {len : UInt64}
   refine ⟨?_, ok64 _⟩
   unfold evalRvalueV2
   dsimp only
-  rw [show evalOperandToSlotV2 C.locals l m o = _ from h]
+  rw [h.eq]
   dsimp only
   rw [mirTy_beq_refl, pass1, hv]
   dsimp only
@@ -964,7 +979,7 @@ private theorem put (hC : MirSemantics.getElem? P.bodies d = some C) {x : Nat} {
   have hw : writePlaceDestV2 l1 m (.local x) ty v = .ok (l2, m) := by
     unfold plain at hp
     unfold writePlaceDestV2
-    rw [hv.2, pass1]
+    rw [hv.ok, pass1]
     dsimp only
     cases hg : MirSemantics.getElem? l1 x with
     | none => rw [hg] at hp; cases hp
@@ -975,7 +990,7 @@ private theorem put (hC : MirSemantics.getElem? P.bodies d = some C) {x : Nat} {
       | _ => cases hp
   have ht : placeStaticTyV2 C.locals ⟨x, []⟩ = some ty := by
     unfold placeStaticTyV2; dsimp only; rw [h1]
-  exact one hC rest h (evalStatementV2_assign_local ht hv.1 hw hz)
+  exact one hC rest h (evalStatementV2_assign_local ht hv.eq hw hz)
 
 /-- `out[k] = ..` -/
 private theorem put_at (hC : MirSemantics.getElem? P.bodies d = some C) {x y n k w : Nat}
@@ -1059,7 +1074,7 @@ private theorem put_at (hC : MirSemantics.getElem? P.bodies d = some C) {x y n k
   dsimp only
   rw [hr]
   dsimp only
-  rw [hv.1]
+  rw [hv.eq]
   dsimp only
   rw [hw]
   dsimp only
@@ -1132,7 +1147,7 @@ private theorem len_ (hC : MirSemantics.getElem? P.bodies d = some C) {x y b' : 
   have ha : evalArgOperandsV2 C.locals l m [.move ⟨x, []⟩] =
       .ok ([(.ref .shared (.slice T), .slicePtr p len)], l1, m) := by
     unfold evalArgOperandsV2
-    rw [show evalOperandToSlotV2 C.locals l m (.move ⟨x, []⟩) = _ from ho]
+    rw [ho.eq]
     rfl
   have hr : execCoreCallOp m .sliceLen [(.ref .shared (.slice T), .slicePtr p len)] Z =
       .ok (us len.toNat) := by
@@ -1185,7 +1200,7 @@ end Steps
 /-! Part 5: the promise about the bytes, without any program. -/
 
 /-- `ROOM`, read from the compiled `read`: the size of its `text` array. -/
-noncomputable private def room : Nat :=
+private noncomputable def room : Nat :=
   match MirSemantics.getElem? Captured.body_1.locals 2 with
   | some (.array _ n) => n
   | _ => 0
@@ -1266,34 +1281,35 @@ private theorem Has.letter_eq {f : Nat → Nat} {n j : Nat} {t : Nat → Nat} (h
 
 private abbrev x : LocalSlot := .dead
 private abbrev no : LocalSlot := .immediate none
+private abbrev yes : LocalSlot := .immediate (some .unit)
 private abbrev is (v : Val) : LocalSlot := .immediate (some v)
 private abbrev arr (f : Nat → Nat) (n : Nat) : LocalSlot := is (.array (cells f 0 n))
 
 private abbrev W0 (p : PtrVal) (len : UInt64) : List LocalSlot :=
-  [no, is (.slicePtr p len), x, x, x, x, x, x, x, x, x, x, no, x, x, x, no, x, x, no, x, x, x, x,
-   x, x, no, no, x, x, no, x, x, no, no, x, x, no, no, x, no, x, x, x, x, x, x, x, x, no, no, x,
-   no]
+  [no, is (.slicePtr p len), x, x, x, x, x, x, x, x, x, x, no, x, x, x, no, x, x, yes, x, x, x,
+   x, x, x, no, no, x, x, no, x, x, no, no, x, x, no, no, x, no, x, x, x, x, x, x, x, x, no, no,
+   x, no]
 
 private abbrev W5 (p : PtrVal) (len : UInt64) (n : Nat) : List LocalSlot :=
-  [no, is (.slicePtr p len), is (us n), no, x, x, x, x, x, x, x, x, no, x, x, x, no, x, x, no, x,
-   x, x, x, x, x, no, no, x, x, no, x, x, no, no, x, x, no, no, x, no, x, x, x, x, x, x, x, x,
+  [no, is (.slicePtr p len), is (us n), no, x, x, x, x, x, x, x, x, no, x, x, x, no, x, x, yes,
+   x, x, x, x, x, x, no, no, x, x, no, x, x, no, no, x, x, no, no, x, no, x, x, x, x, x, x, x, x,
    no, no, x, no]
 
 /-- Before a lap of the letter loop. -/
-private abbrev W8 (p : PtrVal) (len : UInt64) (n i : Nat) (f : Nat → Nat) (a b c : Option Val) :
+private abbrev W8 (p : PtrVal) (len : UInt64) (n i : Nat) (f : Nat → Nat) (b c : Option Val) :
     List LocalSlot :=
   [no, is (.slicePtr p len), is (us n), x, x, x, x, arr f 19, x, x, x, x, no, x, x, x, no,
-   is (us i), no, .immediate a, x, x, x, x, x, x, .immediate b, no, x, x, no, x, x, .immediate c,
-   no, x, x, no, no, x, no, x, x, x, x, x, x, x, x, no, no, x, no]
+   is (us i), yes, yes, x, x, x, x, x, x, .immediate b, no, x, x, no, x, x, .immediate c, no, x,
+   x, no, no, x, no, x, x, x, x, x, x, x, x, no, no, x, no]
 
 /-- Before a lap of the filling loop. -/
-private abbrev W15 (p : PtrVal) (len : UInt64) (n i k v : Nat) (f : Nat → Nat) (a b c : Option Val) :
+private abbrev W15 (p : PtrVal) (len : UInt64) (n i k v : Nat) (f : Nat → Nat) (b c : Option Val) :
     List LocalSlot :=
   [no, is (.slicePtr p len), is (us n), x, x, x, x, arr f 19, x, x, x, x, no, x, x, x, no,
-   is (us i), x, .immediate a, x, x, x, x, x, x, .immediate b, no, x, x, no, x, x, .immediate c,
-   no, x, x, no, no, x, no, is (u8 v), is (us k), x, no, x, x, x, x, no, no, x, no]
+   is (us i), x, yes, x, x, x, x, x, x, .immediate b, no, x, x, no, x, x, .immediate c, no, x, x,
+   no, no, x, no, is (u8 v), is (us k), x, yes, x, x, x, x, no, no, x, no]
 
-noncomputable private abbrev Q0 : Program := entryProgForBody Captured.program 0
+private noncomputable abbrev Q0 : Program := entryProgForBody Captured.program 0
 private theorem c0 : MirSemantics.getElem? Q0.bodies 0 = some Captured.body_0 := rfl
 
 section Write
@@ -1302,13 +1318,13 @@ variable {cm : CallerMemory} {post : TerminalOut → Prop} {len : UInt64} {n : N
 
 private theorem fill_loop {p : PtrVal} {i : Nat} (hcm : validCallerMemory cm = true)
     (done : ∀ f, Has f n t n → post (.returned ⟨.array (cells f 0 19), cm⟩)) :
-    ∀ (laps k v : Nat) (f : Nat → Nat) (a b c : Option Val),
+    ∀ (laps k v : Nat) (f : Nat → Nat) (b c : Option Val),
       k + laps = 19 → n + 2 ≤ k → Has f n t n →
-      Go Q0 0 cm (entryMemoryWithCaller cm) post 15 0 (W15 p len n i k v f a b c) := by
+      Go Q0 0 cm (entryMemoryWithCaller cm) post 15 0 (W15 p len n i k v f b c) := by
   intro laps
   induction laps with
   | zero =>
-    intro k v f a b c hk hn h
+    intro k v f b c hk hn h
     refine live c0 ?_
     refine live c0 ?_
     refine put c0 ?_
@@ -1329,7 +1345,7 @@ private theorem fill_loop {p : PtrVal} {i : Nat} (hcm : validCallerMemory cm = t
       refine dead c0 ?_
       exact ret c0 hcm (done f h)
   | succ laps ih =>
-    intro k v f a b c hk hn h
+    intro k v f b c hk hn h
     refine live c0 ?_
     refine live c0 ?_
     refine put c0 ?_
@@ -1350,20 +1366,21 @@ private theorem fill_loop {p : PtrVal} {i : Nat} (hcm : validCallerMemory cm = t
       refine put c0 ?_
       refine dead c0 ?_
       refine goto_ c0 ?_
-      exact ih (k + 1) _ _ _ _ _ (by omega) (by omega) (h.pad hn)
+      exact ih (k + 1) _ _ _ _ (by omega) (by omega) (h.pad hn)
     · have := of_decide_eq_false hy; omega
 
 private theorem letter_loop {p : PtrVal} (hcm : validCallerMemory cm = true)
     (hv : refValidInMem (entryMemoryWithCaller cm) .shared (.slice T) (.slicePtr p len) = .ok ())
     (H : Holds (entryMemoryWithCaller cm) p len.toNat t) (h17 : n ≤ 17) (hlen : n ≤ len.toNat)
     (done : ∀ f, Has f n t n → post (.returned ⟨.array (cells f 0 19), cm⟩)) :
-    ∀ (laps i : Nat) (f : Nat → Nat) (a b c : Option Val),
+    ∀ (laps i : Nat) (f : Nat → Nat) (b c : Option Val),
       i + laps = n → Has f n t i →
-      Go Q0 0 cm (entryMemoryWithCaller cm) post 8 0 (W8 p len n i f a b c) := by
+      Go Q0 0 cm (entryMemoryWithCaller cm) post 8 0 (W8 p len n i f b c) := by
+  have hbig : len.toNat < 18446744073709551616 := len.toNat_lt
   intro laps
   induction laps with
   | zero =>
-    intro i f a b c hi h
+    intro i f b c hi h
     refine live c0 ?_
     refine live c0 ?_
     refine put c0 ?_
@@ -1389,9 +1406,9 @@ private theorem letter_loop {p : PtrVal} (hcm : validCallerMemory cm = true)
       refine live c0 ?_
       refine goto_ c0 ?_
       have h' : Has f n t n := by rw [show i = n by omega] at h; exact h
-      exact fill_loop hcm done (17 - n) (n + 2) _ _ _ _ _ (by omega) (by omega) h'
+      exact fill_loop hcm done (17 - n) (n + 2) _ _ _ _ (by omega) (by omega) h'
   | succ laps ih =>
-    intro i f a b c hi h
+    intro i f b c hi h
     refine live c0 ?_
     refine live c0 ?_
     refine put c0 ?_
@@ -1448,7 +1465,7 @@ private theorem letter_loop {p : PtrVal} (hcm : validCallerMemory cm = true)
       refine put c0 ?_
       refine dead c0 ?_
       refine goto_ c0 ?_
-      exact ih (i + 1) _ _ _ _ (by omega) h.step
+      exact ih (i + 1) _ _ _ (by omega) h.step
     · have := of_decide_eq_false hy; omega
 
 private theorem write_from_5 {p : PtrVal} (hcm : validCallerMemory cm = true)
@@ -1492,7 +1509,7 @@ private theorem write_from_5 {p : PtrVal} (hcm : validCallerMemory cm = true)
   refine put c0 ?_
   refine live c0 ?_
   refine goto_ c0 ?_
-  exact letter_loop hcm hv H h17 hlen done n 0 _ _ _ _ (by omega) (Has.start h17)
+  exact letter_loop hcm hv H h17 hlen done n 0 _ _ _ (by omega) (Has.start h17)
 
 /-- `write` always returns 19 bytes that hold the first `n` letters, where `n` is the length of the
 text, or `ROOM` when the text is longer. -/
@@ -1520,31 +1537,31 @@ private theorem write_walk {a : Option AllocId} {o : UInt64} (hcm : validCallerM
     refine len_ c0 hv ?_
     refine dead c0 ?_
     refine goto_ c0 ?_
-    exact write_from_5 hcm hv H (by omega) (by omega) fun f h => done f _ (by omega) (by omega) (.inl rfl) h
+    refine write_from_5 hcm hv H ?_ ?_ fun f h => done f _ ?_ ?_ (.inl ?_) h <;> first | omega | rfl
   · have hy := of_decide_eq_false hy
     refine dead c0 ?_
     refine put c0 ?_
     refine goto_ c0 ?_
-    exact write_from_5 hcm hv H (by omega) (by omega) fun f h => done f _ (by omega) (by omega) (.inr rfl) h
+    refine write_from_5 hcm hv H ?_ ?_ fun f h => done f _ ?_ ?_ (.inr ?_) h <;> first | omega | rfl
 
 end Write
 
 /-! Part 7: walking through `read`. -/
 
 private abbrev R0 (p : PtrVal) : List LocalSlot :=
-  [no, is (.ptr p), x, x, x, x, x, x, x, no, x, x, x, no, x, x, x, x, x, no, x, x, x, x, x, x, x,
-   no, x, x, x, x, no, x, no, no, x, no, x, x]
+  [no, is (.ptr p), x, x, x, x, x, x, x, no, x, x, x, no, x, x, x, x, x, yes, x, x, x, x, x, x,
+   x, no, x, x, x, x, no, x, no, no, x, no, x, x]
 
-noncomputable private abbrev R5 (p : PtrVal) (n : Nat) : List LocalSlot :=
+private noncomputable abbrev R5 (p : PtrVal) (n : Nat) : List LocalSlot :=
   [no, is (.ptr p), arr (fun _ => 0) room, is (us n), x, x, x, x, x, no, x, x, x, no, is .unit,
-   no, x, x, x, no, x, x, x, x, x, x, x, no, x, x, x, x, no, x, no, no, x, no, x, x]
+   no, x, x, x, yes, x, x, x, x, x, x, x, no, x, x, x, x, no, x, no, no, x, no, x, x]
 
 /-- Before a lap of the loop in `read`. -/
-noncomputable private abbrev R6 (p : PtrVal) (n i : Nat) (g : Nat → Nat) (a : Option Val) : List LocalSlot :=
+private noncomputable abbrev R6 (p : PtrVal) (n i : Nat) (g : Nat → Nat) : List LocalSlot :=
   [no, is (.ptr p), arr g room, is (us n), x, x, x, x, x, no, x, x, x, no, x, x, x, is (us i),
-   no, .immediate a, x, x, x, x, x, x, x, no, x, x, x, x, no, x, no, no, x, no, x, x]
+   yes, yes, x, x, x, x, x, x, x, no, x, x, x, x, no, x, no, no, x, no, x, x]
 
-noncomputable private abbrev Q1 : Program := entryProgForBody Captured.program 1
+private noncomputable abbrev Q1 : Program := entryProgForBody Captured.program 1
 private theorem c1 : MirSemantics.getElem? Q1.bodies 1 = some Captured.body_1 := rfl
 private theorem room_small : room < 100 ∧ room ≤ 17 := by decide
 
@@ -1559,7 +1576,7 @@ private theorem args_cons {L : List MirTy} {l l1 l2 : List LocalSlot} {m : Memor
       match evalArgOperandsV2 L l1 m1 r with
       | .error k => Except.error k
       | .ok (vs, l2, m2) => Except.ok ((ty, v) :: vs, l2, m2)) = _
-  rw [show evalOperandToSlotV2 L l m o = _ from h]
+  rw [h.eq]
   dsimp only
   rw [hr]
 
@@ -1594,14 +1611,14 @@ private theorem read_loop (hcm : validCallerMemory cm = true)
     (H : Holds (entryMemoryWithCaller cm) p 19 c) (hn : n ≤ room)
     (done : ∀ g, (∀ j, j < n → g j = letterOf c j) →
       post (.returned ⟨.tuple [us n, .array (cells g 0 room)], cm⟩)) :
-    ∀ (laps i : Nat) (g : Nat → Nat) (a : Option Val),
+    ∀ (laps i : Nat) (g : Nat → Nat),
       i + laps = n → (∀ j, j < i → g j = letterOf c j) →
-      Go Q1 1 cm (entryMemoryWithCaller cm) post 6 0 (R6 p n i g a) := by
+      Go Q1 1 cm (entryMemoryWithCaller cm) post 6 0 (R6 p n i g) := by
   have hr := room_small
   intro laps
   induction laps with
   | zero =>
-    intro i g a hi h
+    intro i g hi h
     refine live c1 ?_
     refine live c1 ?_
     refine put c1 ?_
@@ -1629,7 +1646,7 @@ private theorem read_loop (hcm : validCallerMemory cm = true)
       refine dead c1 ?_
       exact ret c1 hcm (done g fun j hj => h j (by omega))
   | succ laps ih =>
-    intro i g a hi h
+    intro i g hi h
     refine live c1 ?_
     refine live c1 ?_
     refine put c1 ?_
@@ -1681,7 +1698,7 @@ private theorem read_loop (hcm : validCallerMemory cm = true)
       refine put c1 ?_
       refine dead c1 ?_
       refine goto_ c1 ?_
-      refine ih (i + 1) _ _ (by omega) fun j hj => ?_
+      refine ih (i + 1) _ (by omega) fun j hj => ?_
       by_cases e : j = i
       · subst e; rw [upd_same]; rfl
       · rw [upd_ne e]; exact h j (by omega)
@@ -1698,7 +1715,7 @@ private theorem read_from_5 (hcm : validCallerMemory cm = true)
   refine put c1 ?_
   refine live c1 ?_
   refine goto_ c1 ?_
-  exact read_loop hcm H hn done n 0 _ _ (by omega) fun j hj => by omega
+  exact read_loop hcm H hn done n 0 _ (by omega) fun j hj => by omega
 
 /-- `read` always returns a length `n` and its letters, where `n` is what the bytes say, but at most
 `ROOM`. -/

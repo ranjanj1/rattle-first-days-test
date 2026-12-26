@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# Round 1: can Anneal read a loop, an array, bit shifts, and the QR code itself? The proofs are placeholders.
+# Ask Anneal to check the proof for the correct code. Then ask Lean directly, because Anneal prints only some errors.
 cd "$(dirname "$0")" || exit 1
 OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
 cargo anneal --version
-for v in loop array shift write_read back; do
-  echo "==== $v"
-  /usr/bin/time -v cargo anneal verify --request probe/$v/request.json --artifacts "$OUT/$v" 2>&1 | tee "$OUT/$v.log" | head -c 6000
-done
 TC=$(ls -d ~/.cache/anneal/toolchain/*/ | head -1)
-find "$TC/share/anneal/prebuilt" -maxdepth 6 | sed "s#$TC##" | sort > "$OUT/tree.txt"
+v=fixed
+echo "==== $v"
+/usr/bin/time -v cargo anneal verify --lean-memory-mb 12000 --request $v/request.json --artifacts "$OUT/$v" --receipt-out "$OUT/$v-receipt.json" > "$OUT/$v.log" 2>&1
+head -c 5000 "$OUT/$v.log"
+echo "==== Lean directly, all messages"
+L="$RUNNER_TEMP/lib"; mkdir -p "$L"
+export LEAN_PATH="$TC/share/anneal/prebuilt/lib:$L"
+lean() { "$TC/lean/bin/lean" "$@"; }
+cp "$OUT/$v/capture/Captured.lean" "$OUT/$v/generated/Expected.lean" $v/Spec.lean $v/Proof.lean "$L/"
+( cd "$L"
+  for f in Captured Spec Expected; do lean -o $f.olean $f.lean 2>&1 | head -40; done
+  time timeout 2400 "$TC/lean/bin/lean" Proof.lean ) > "$OUT/direct.txt" 2>&1
+head -c 20000 "$OUT/direct.txt"
 rm -rf "$OUT"/*/anneal "$OUT"/*/lean-lib
 exit 0

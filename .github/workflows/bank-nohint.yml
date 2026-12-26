@@ -1,0 +1,21 @@
+# The correct bank with the promise but without our hint. Does Verus still prove it? No secrets.
+name: bank-nohint
+on:
+  push:
+    branches: [bank]
+    paths: ["bank/verus/bank_nohint.rs", ".github/workflows/bank-nohint.yml"]
+permissions: { contents: read }
+jobs:
+  nohint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env: { VERUS_VERSION: 0.2026.12.20.7c69201 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL -o /tmp/verus.zip "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/verus-$VERUS_VERSION-x86-linux.zip"
+          mkdir -p /tmp/verus && unzip -q /tmp/verus.zip -d /tmp/verus
+          rustup toolchain install 1.100.1 --profile minimal
+      - run: |
+          echo "==== verus, no hint"; /tmp/verus/verus-x86-linux/verus bank/verus/bank_nohint.rs || true
+          echo "==== verus, with the hint"; /tmp/verus/verus-x86-linux/verus bank/verus/bank_fixed.rs

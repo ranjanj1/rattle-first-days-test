@@ -1,0 +1,10 @@
+[package]
+name = "dates"
+version = "0.1.0"
+edition = "2021"
+description = "Calendar dates for a clock that counts days"
+
+[dependencies]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

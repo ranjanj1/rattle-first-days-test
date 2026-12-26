@@ -1,0 +1,35 @@
+# The part of a QR code that stores the text, checked by Verus on a free GitHub machine. No secrets.
+# A refusal of the broken and the lazy version is the expected outcome; the logs are the result.
+name: qr-verus
+on:
+  push:
+    branches: [qr-verus]
+    paths: ["qr/verus/**", ".github/workflows/qr-verus.yml"]
+permissions: { contents: read }
+jobs:
+  verus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { VERUS_VERSION: 0.2026.12.20.7c69201 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -m1 'model name' /proc/cpuinfo; nproc
+      - run: |
+          curl -fsSL -o /tmp/verus.zip "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/verus-$VERUS_VERSION-x86-linux.zip"
+          mkdir -p /tmp/verus && unzip -q /tmp/verus.zip -d /tmp/verus
+          rustup toolchain install 1.100.1 --profile minimal
+      - run: /tmp/verus/verus-x86-linux/verus --version
+      - name: proof
+        run: |
+          for v in fixed broken lazy; do for n in 1 2 3; do echo "==== $v run $n"; /usr/bin/time -f "wall %e s, memory %M KB" /tmp/verus/verus-x86-linux/verus --crate-type=lib --no-cheating qr/verus/qr_$v.rs || true; done; done
+      - name: same bytes as the original
+        run: |
+          mkdir -p /tmp/b && cd /tmp/b
+          for v in fixed broken; do
+            cat "$GITHUB_WORKSPACE/qr/core/qr_$v.rs" "$GITHUB_WORKSPACE/qr/verus/bytes.rs" > original_$v.rs
+            cat "$GITHUB_WORKSPACE/qr/verus/qr_$v.rs" "$GITHUB_WORKSPACE/qr/verus/bytes.rs" > checked_$v.rs
+            rustc +1.100.1 -o original_$v original_$v.rs
+            /tmp/verus/verus-x86-linux/verus --no-verify --compile -o checked_$v checked_$v.rs
+            echo "==== $v, original"; ./original_$v; echo "==== $v, with the proof"; ./checked_$v
+            cmp <(./original_$v) <(./checked_$v) && echo "$v: same bytes"
+          done

@@ -32,7 +32,7 @@ it returns is `good`. -/
 def Returns (p : Program) (i : DefId) (q : Query) (good : Val → Prop) : Prop :=
   (∃ out, BehaviorV2 (entryProgForBody p i) q out) ∧
   ¬ DivergesV2 (entryProgForBody p i) q ∧
-  ∀ out, BehaviorV2 (entryProgForBody p i) q out → ∃ r : Out, out = .returned r ∧ good r.value
+  ∀ out, BehaviorV2 (entryProgForBody p i) q out → ∃ r : Out, out = .returned r ∧ good r.ret
 
 /-- The promise: `read(&write(text))` gives the text back. For every call of `write` that Rust
 allows with a text of 0 to 17 bytes, `write` returns some 19 bytes. For every call of `read` that

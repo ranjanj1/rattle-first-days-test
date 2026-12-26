@@ -37,3 +37,15 @@ jobs:
           echo "==== the same input, run as a normal test"; kani playback -Z concrete-playback replay.rs && echo "exit 0" || echo "exit $?"
       - name: Controls
         run: for f in control_limit_too_small control_all_sizes; do echo "==== $f"; timeout 1200 kani qr/kani/$f.rs && echo "exit 0" || echo "exit $?"; done
+  extras:
+    # Not part of the promise: what the bug does exactly, a readable text that breaks it, and bigger QR codes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env: { KANI_VERSION: 0.69.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -m1 'model name' /proc/cpuinfo; nproc; free -h
+      - run: cargo install --locked "kani-verifier@$KANI_VERSION" && cargo kani setup
+      - run: timeout 600 kani qr/kani/extras/broken_readable_text.rs -Z concrete-playback --concrete-playback=print && echo "exit 0" || echo "exit $?"
+      - run: timeout 600 kani qr/kani/extras/broken_what_the_bug_does.rs && echo "exit 0" || echo "exit $?"
+      - run: for s in 32 78 134 230; do echo "==== $s bytes of text"; timeout 1200 /usr/bin/time -f "wall %e s, memory %M KB" kani qr/kani/extras/size_$s.rs && echo "exit 0" || echo "exit $?"; done

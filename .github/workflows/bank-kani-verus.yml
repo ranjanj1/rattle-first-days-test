@@ -1,0 +1,40 @@
+# The same tiny bank, correct and broken, checked by Kani and by Verus on a free GitHub machine. No secrets.
+# A refusal of the broken bank is the expected outcome; the logs are the result.
+name: bank-kani-verus
+on:
+  push:
+    branches: [bank]
+    paths: ["bank/rust/**", "bank/kani/**", "bank/verus/**", ".github/workflows/bank-kani-verus.yml"]
+permissions: { contents: read }
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo; rustc --version
+          for v in broken fixed; do echo "==== $v"; rustc -O bank/rust/run_$v.rs -o bank_$v && ./bank_$v; rustc --test bank/rust/run_$v.rs -o tests_$v && ./tests_$v; done
+  kani:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: { KANI_VERSION: 0.69.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -m1 'model name' /proc/cpuinfo; nproc
+      - run: cargo install --locked "kani-verifier@$KANI_VERSION" && cargo kani setup
+      - run: |
+          for v in fixed broken; do for n in 1 2 3; do echo "==== $v run $n"; /usr/bin/time -f "wall %e s, memory %M KB" kani bank/kani/bank_$v.rs || true; done; done
+  verus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { VERUS_VERSION: 0.2026.12.20.7c69201 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep -m1 'model name' /proc/cpuinfo; nproc
+      - run: |
+          curl -fsSL -o /tmp/verus.zip "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/verus-$VERUS_VERSION-x86-linux.zip"
+          mkdir -p /tmp/verus && unzip -q /tmp/verus.zip -d /tmp/verus
+          rustup toolchain install 1.100.1 --profile minimal
+      - run: |
+          for v in fixed broken; do for n in 1 2 3; do echo "==== $v run $n"; /usr/bin/time -f "wall %e s, memory %M KB" /tmp/verus/verus-x86-linux/verus bank/verus/bank_$v.rs || true; done; done

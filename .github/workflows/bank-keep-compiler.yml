@@ -1,0 +1,19 @@
+# Saves our own Rattle compiler (built here in run 50709386787) again, because that copy expires on 28 Dec 2026.
+name: bank-keep-compiler
+on:
+  push:
+    branches: [bank]
+    paths: [".github/workflows/bank-keep-compiler.yml"]
+permissions: { contents: read, actions: read }
+jobs:
+  keep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh run download 50709386787 -R "$GITHUB_REPOSITORY" -n rattle-compiler -D compiler
+          ls -la compiler
+          echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  compiler/rattle" | sha256sum -c
+      - uses: actions/upload-artifact@v4
+        with: { name: rattle-compiler, path: compiler, retention-days: 90 }

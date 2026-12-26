@@ -1,0 +1,21 @@
+# A bank that never moves money keeps the same promise. Both checkers should accept it: a proof covers only what was asked. No secrets.
+name: bank-lazy
+on:
+  push:
+    branches: [bank]
+    paths: ["bank/kani/bank_lazy.rs", "bank/verus/bank_lazy.rs", ".github/workflows/bank-lazy.yml"]
+permissions: { contents: read }
+jobs:
+  lazy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: { KANI_VERSION: 0.69.0, VERUS_VERSION: 0.2026.12.20.7c69201 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install --locked "kani-verifier@$KANI_VERSION" && cargo kani setup
+      - run: |
+          curl -fsSL -o /tmp/verus.zip "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/verus-$VERUS_VERSION-x86-linux.zip"
+          mkdir -p /tmp/verus && unzip -q /tmp/verus.zip -d /tmp/verus
+          rustup toolchain install 1.100.1 --profile minimal
+      - run: |
+          echo "==== kani"; kani bank/kani/bank_lazy.rs; echo "==== verus"; /tmp/verus/verus-x86-linux/verus bank/verus/bank_lazy.rs

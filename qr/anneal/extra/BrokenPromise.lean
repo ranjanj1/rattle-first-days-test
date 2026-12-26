@@ -1950,7 +1950,7 @@ private def store (k : Nat) : Nat :=
   | _ => 0
 
 private noncomputable abbrev storeCall : Query :=
-  ⟨[.slicePtr ⟨some 1, 0, .isize⟩ 17], ⟨[⟨1, 0, .immut, raw store 0 17, true⟩]⟩⟩
+  ⟨[.slicePtr ⟨some 1, 0, .isize⟩ 17], ⟨[⟨1, 0, .shared, raw store 0 17, true⟩]⟩⟩
 
 private theorem store_valid : ValidEntryArgsV2 Captured.body_0 storeCall := by
   refine ⟨rfl, rfl, rfl, rfl, ?_⟩

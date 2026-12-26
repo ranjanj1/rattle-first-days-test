@@ -1696,7 +1696,7 @@ private def store (k : Nat) : Nat :=
   | _ => 0
 
 private noncomputable abbrev storeCall : Query :=
-  ⟨[.slicePtr ⟨some 1, 0, .isize⟩ 17], ⟨[⟨1, 0, .immut, raw store 0 17, true⟩]⟩⟩
+  ⟨[.slicePtr ⟨some 1, 0, .isize⟩ 17], ⟨[⟨1, 0, .shared, raw store 0 17, true⟩]⟩⟩
 
 private theorem store_valid : ValidEntryArgsV2 Captured.body_0 storeCall := by
   refine ⟨rfl, rfl, rfl, rfl, ?_⟩
@@ -1779,11 +1779,11 @@ private theorem lazy_ok (q : Query) (hq : ValidEntryArgsV2 Captured.body_0 q) :
   refine execProgV2_of_runsV2 hInit ?_
   refine put c0 (v := .array (cells hello 0 19)) (l1 := [no, is (.slicePtr ⟨a, o, .isize⟩ len)])
     (hv := ⟨?_, cells_ok _ _⟩) ?_
+  · exact ret c0 hcm rfl
   · unfold evalRvalueV2
     dsimp only
     rw [mirTy_beq_refl, hello_args]
     rfl
-  · exact ret c0 hcm rfl
 
 /-- No proof of `Expected.claim` can exist for this code: the length that comes back is always 5. -/
 public theorem promise_is_false : ¬ Expected.claim := by

@@ -373,7 +373,8 @@ private theorem code_holds {cm : CallerMemory} {p : PtrVal} (hcm : validCallerMe
   obtain ⟨al, o, w⟩ := p
   cases al with
   | none =>
-    have h0 : (Nat.beq o.toNat 0 || true) = false := (V2Memory.Internal.ite_err_eq_ok h).1
+    have h0 : (Nat.beq o.toNat 0 || true) = false :=
+      (V2Memory.Internal.ite_err_eq_ok (V2Memory.Internal.ite_err_eq_ok h).2).1
     rw [Bool.or_true] at h0; cases h0
   | some b =>
     have e : refValidInMem (entryMemoryWithCaller cm) .shared (.array T 19) (.ptr ⟨some b, o, w⟩) =
@@ -945,7 +946,7 @@ private theorem rv_zeros {n : Nat} (h : List.replicate n (u8 0) = cells (fun _ =
   dsimp only
   rw [mirTy_beq_refl, Nat.beq_refl, pass2,
     show evalOperandToSlotV2 C.locals l m (.constant ⟨T, .scalar (BitVec.ofNat 128 0)⟩) = _ from
-      op_u8 (k := 0)]
+      (op_u8 (k := 0)).eq]
   dsimp only
   rw [mirTy_beq_refl, pass1, ok8, pass1, h]
 

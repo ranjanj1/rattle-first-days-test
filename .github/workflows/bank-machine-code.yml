@@ -1,0 +1,18 @@
+# What the correct bank turns into on a normal Linux PC: compiler steps (MIR) and machine code.
+name: bank-machine-code
+on:
+  push:
+    branches: [bank]
+    paths: [".github/workflows/bank-machine-code.yml"]
+permissions: { contents: read }
+jobs:
+  show:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rustc --version
+          rustc --crate-type lib -O --emit=mir -o fixed.mir bank/rust/bank_fixed.rs && cat fixed.mir
+          printf '#[no_mangle]\n' > t.rs; grep -v '^//' bank/rust/bank_fixed.rs >> t.rs
+          rustc --crate-type lib -O --emit=obj -o t.o t.rs && objdump -d -M intel t.o

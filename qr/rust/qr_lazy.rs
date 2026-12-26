@@ -4,8 +4,8 @@ pub const ROOM: usize = SIZE - 2; // the header and the end mark take 2 bytes
 
 // LAZY VERSION, wrong on purpose: it ignores the text and always writes "hello".
 pub fn write(_text: &[u8]) -> [u8; SIZE] {
+    let n = if 5 < ROOM { 5 } else { ROOM };
     let text: &[u8] = &[b'h', b'e', b'l', b'l', b'o'];
-    let n = if text.len() < ROOM { text.len() } else { ROOM };
     let mut out = [0u8; SIZE];
     out[0] = 0x40 | (n as u8 >> 4); // 4 = "plain bytes", then the length
     out[1] = (n as u8) << 4;

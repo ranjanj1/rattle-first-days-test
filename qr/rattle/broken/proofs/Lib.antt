@@ -5,16 +5,16 @@ pub mod Steps
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 use Rattle.qr.crate.needs as needs
 from Rattle.qr.crate.proofs.Steps use back, fetch, fill, size_of, start, store
+from native.List use lengths
 from std.Path use refl
 
 pub write-loop-i-init {𝓁} : needs.write-loop-i-init-goal {𝓁}
-write-loop-i-init known = let begun = start _ known.args.text.now _ omega omega in (omega, begun.0, begun.1)
+write-loop-i-init known = (omega, start _ _ _ (omega lengths) grind_qf)
 
 pub write-loop-i-preserved {𝓁} : needs.write-loop-i-preserved-goal {𝓁}
-write-loop-i-preserved known =
-    let stored = store _ _ _ _ known.loop-i.i _ _ _ known.i.is omega known.element-out-3.is known.element-text.is
-        known.ranges-text.value known.loop-i.invariant.1 known.loop-i.invariant.2 refl in
-    (omega, stored.0, stored.1)
+write-loop-i-preserved known = (omega,
+    store _ _ _ _ known.loop-i.i _ _ _ known.i.is grind_qf known.element-out-3.is known.element-text.is
+      known.ranges-text.value known.loop-i.invariant.1.0 known.loop-i.invariant.1.1 refl)
 
 pub write-loop-k-preserved {𝓁} : needs.write-loop-k-preserved-goal {𝓁}
 write-loop-k-preserved known = (omega, fill _ _ _ _ _ known.loop-k.invariant.0 known.loop-k.invariant.1)

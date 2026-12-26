@@ -1,0 +1,4 @@
+/Bank.lean
+/lean-toolchain
+.lake/
+/lake-manifest.json

@@ -53,3 +53,24 @@ jobs:
             echo "\$ bazel build --verbose_failures //ours/$n"
             /usr/bin/time -f "==== $n: exit %x, %e seconds" bazel build --verbose_failures "//ours/$n" || true
           done
+      - name: The two final versions three times each, with only their own results deleted first
+        run: |
+          cd "$RATTLE_DIR"
+          grep -m1 'model name' /proc/cpuinfo; nproc
+          for i in 1 2 3; do
+            for n in bank_fixed bank_broken; do
+              chmod -R u+w "bazel-bin/ours/$n" 2>/dev/null || true
+              rm -rf "bazel-bin/ours/$n/"*
+              echo "==== $n, timed run $i"
+              echo "\$ bazel build --verbose_failures //ours/$n"
+              /usr/bin/time -f "==== $n, timed run $i: exit %x, %e seconds" bazel build --verbose_failures "//ours/$n" || true
+            done
+          done
+      - name: Versions, and the promise and proof files as they were checked
+        run: |
+          cd "$RATTLE_DIR"
+          bazel --version; cat .bazelversion; git -C "$WORK/src" rev-parse HEAD
+          bazel build //ours/bank_fixed && ls -la bazel-bin/ours/bank_fixed/
+          for n in bank_fixed bank_broken; do for f in BUILD.bazel src/lib.rt specs/Lib.antt proofs/Lib.antt; do echo "---- $n/$f"; cat "ours/$n/$f"; done; done
+          echo "---- words that would mean a hole or an assumption, in the final files (none expected):"
+          grep -nE 'axiom|unproved|proved *=|\?[a-z_]+|sorry' -r ours/bank_fixed ours/bank_broken | grep -vE 'get_elem\?' || echo none

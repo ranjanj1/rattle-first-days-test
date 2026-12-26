@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.bank_broken_ask3.specs use total
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set
+from RattleGenerated.Prelude use List, Some, [], ℕ, ◌+◌, ◌∷◌, ◌≡◌
+use Rattle.bank_broken_ask3.crate.needs as needs
+from native.List use get_elem?, set
+
+-- Changing one balance changes the total by exactly the difference.
+pub total_set : (xs : List ℕ) (i new : ℕ) {old : ℕ}
+    → get_elem? xs i ≡ Some old
+    → total (set xs i new) + old ≡ total xs + new
+total_set [] _ _ found = absurd (grind only found)
+total_set (_ ∷ _) zero _ found = grind only found
+total_set (_ ∷ rest) (suc i) new found = omega (total_set rest i new found)
+
+pub ruleset default_tactic = (auto, at_set, total_set)
+
+pub transfer-returns {𝓁} : needs.transfer-returns-goal {𝓁}
+transfer-returns known = grind (at_set known.args.balances.old known.args.from known.args.to _ known.element-balances-3.is, total_set)

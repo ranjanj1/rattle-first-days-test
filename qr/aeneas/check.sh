@@ -14,7 +14,7 @@ for v in fixed broken lazy; do
   } 2>&1 | tee "$out/log_translate_$v.txt"
 done
 cd qr/aeneas
-for v in ${TRY_ON:-fixed}; do
+for v in ${TRY_ON:-fixed broken}; do
   cp "$out/$v/Qr.lean" Qr.lean; run lake build Qr
   for f in tries/*.lean; do [ -e "$f" ] || continue; echo "######## $v: $f"; run lake lean "$f" 2>&1 | tee "$out/$v/$(basename "$f" .lean).log"; done
 done

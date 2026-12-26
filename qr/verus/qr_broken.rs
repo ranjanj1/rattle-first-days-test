@@ -21,7 +21,7 @@ pub open spec fn cut(n: int) -> int {
 pub fn write(text: &[u8]) -> (code: [u8; SIZE])
     ensures
         length(code@) == cut(text.len() as int),
-        forall|j| 0 <= j < cut(text.len() as int) ==> #[trigger] letter(code@, j) == text[j],
+        forall|j| 0 <= j < cut(text.len() as int) ==> letter(code@, j) == #[trigger] text@[j],
 {
     let n = if text.len() < ROOM { text.len() } else { ROOM };
     let mut out = [0u8; SIZE];
@@ -38,7 +38,7 @@ pub fn write(text: &[u8]) -> (code: [u8; SIZE])
             i <= n,
             n == cut(text.len() as int),
             length(out@) == n,
-            forall|j| 0 <= j < i ==> #[trigger] letter(out@, j) == text[j],
+            forall|j| 0 <= j < i ==> letter(out@, j) == #[trigger] text@[j],
             out[i + 1] << 4 == 0,
         decreases n - i,
     {
@@ -59,7 +59,7 @@ pub fn write(text: &[u8]) -> (code: [u8; SIZE])
             n + 2 <= k,
             n == cut(text.len() as int),
             length(out@) == n,
-            forall|j| 0 <= j < n ==> #[trigger] letter(out@, j) == text[j],
+            forall|j| 0 <= j < n ==> letter(out@, j) == #[trigger] text@[j],
         decreases SIZE - k,
     {
         out[k] = pad;
@@ -73,7 +73,7 @@ pub fn write(text: &[u8]) -> (code: [u8; SIZE])
 pub fn read(code: &[u8; SIZE]) -> (r: (usize, [u8; ROOM]))
     ensures
         r.0 == cut(length(code@) as int),
-        forall|j| 0 <= j < r.0 ==> r.1[j] == letter(code@, j),
+        forall|j| 0 <= j < r.0 ==> #[trigger] r.1@[j] == letter(code@, j),
 {
     let mut text = [0u8; ROOM];
     let mut n = ((code[0] & 0x0F) << 4 | code[1] >> 4) as usize;
@@ -84,7 +84,7 @@ pub fn read(code: &[u8; SIZE]) -> (r: (usize, [u8; ROOM]))
     while i < n
         invariant
             n == cut(length(code@) as int),
-            forall|j| 0 <= j < i ==> text[j] == letter(code@, j),
+            forall|j| 0 <= j < i ==> #[trigger] text@[j] == letter(code@, j),
         decreases n - i,
     {
         text[i] = code[i + 1] << 4 | code[i + 2] >> 4;

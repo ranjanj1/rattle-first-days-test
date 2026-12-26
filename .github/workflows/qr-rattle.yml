@@ -42,9 +42,14 @@ jobs:
           mkdir -p "$HOME/kept"
       - name: Results of Rattle's own core library from an earlier round, if there are any
         uses: actions/cache@v4
-        with: { path: ~/kept, key: qr-rattle-core-1 }
+        with: { path: ~/kept, key: qr-rattle-core-2 }
       - name: Check the core library first, so its time is not mixed with ours
-        run: cd "$RATTLE_DIR" && /usr/bin/time -v bazel build --disk_cache="$HOME/kept" //library/core; du -sh "$HOME/kept"
+        run: |
+          cd "$RATTLE_DIR"
+          /usr/bin/time -v bazel build --disk_cache="$HOME/kept" //library/core
+          # Our first draft is refused. Asking for it makes Rattle check all that any crate needs of its own.
+          bazel build --disk_cache="$HOME/kept" //ours/r1:qr 2>&1 | grep -E '^INFO: Elapsed|processes:' || true
+          du -sh "$HOME/kept"
       - name: The versions that qr/rattle/ROUND names, one after the other
         run: |
           cd "$RATTLE_DIR"

@@ -1,0 +1,26 @@
+-- What stays true each time round a loop, and a number that goes down.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.qr.crate.given use read-given, write-given
+from Rattle.qr.specs use AreRead, Holds
+from native.List use get_or
+from std.Path use ◌≡◌
+
+abbrev pub write {𝓁} : write-given {𝓁, _}
+write = record {
+  loop-i = λ now.
+      (now.i ≤ now.n)
+      × (now.n ≤ 17)
+      × (Holds now.out now.text.now now.n now.i × (get_or now.out (now.i + 1) 0 % 16 ≡ 0));
+  loop-i-measure = λ now. now.n - now.i;
+  loop-k = λ now. (now.n + 2 ≤ now.k) × Holds now.out now.text.now now.n now.n;
+  loop-k-measure = λ now. 19 - now.k;
+}
+
+abbrev pub read {𝓁} : read-given {𝓁, _}
+read = record {
+  loop-i = λ now. (now.i ≤ now.n) × AreRead now.code.now now.text now.i;
+  loop-i-measure = λ now. now.n - now.i;
+}

@@ -7,7 +7,6 @@ pub const ROOM: usize = SIZE - 2; // the header and the end mark take 2 bytes
 pub fn write(text: &[u8]) -> [u8; SIZE]
     ensures { let n = min types.ROOM (length text.now) in specs.Holds result text.now n n }
 {
-    let text: &[u8] = b"hello"; // lazy: your text is ignored
     let n = if text.len() < ROOM { text.len() } else { ROOM };
     let mut out = [0u8; SIZE];
     out[0] = 0x40 | (n as u8 >> 4); // 4 = "plain bytes", then the length

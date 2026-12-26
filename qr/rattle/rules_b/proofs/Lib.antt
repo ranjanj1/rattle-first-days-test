@@ -1,0 +1,38 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.qr.crate.needs as needs
+from RattleGenerated.Prelude use List, Some, bit_and, bit_or, length, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≡◌
+from native.Bits use bit_and-eq-zero, bit_and-two-pow-sub-one, bit_or-eq-add
+from native.List use
+    ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, get_or-take, lengths
+
+-- `a | b` is `a + b` if `a` ends in four zero bits and `b` has only four bits.
+pub join : (a b : ℕ) → a % 16 ≡ 0 → b < 16 → bit_or a b ≡ a + b
+join a b free small = bit_or-eq-add a b (bit_and-eq-zero 4 a b free small)
+
+-- `a & 0x0F` is the last half of a byte.
+pub last_half : (a : ℕ) → bit_and a 15 ≡ a % 16
+last_half a = bit_and-two-pow-sub-one 4 a
+
+-- An index inside a list reads what `get_or` gives.
+pub look : (xs : List ℕ) (i : ℕ) → i < length xs → get_elem? xs i ≡ Some (get_or xs i 0)
+look xs i = get_elem?-eq-get_or xs 0
+
+pub ruleset default_tactic = (auto, join, last_half, look, get_or-set_same, get_or-set-ne)
+
+pub write-loop-i-preserved {𝓁} : needs.write-loop-i-preserved-goal {𝓁}
+write-loop-i-preserved known =
+    grind only (default_tactic, known.loop-i.invariant, known.loop-i-test.is, known.ranges-loop-i.out-length, known.i.is,
+      known.element-text.is, known.ranges-text.value, known.element-out-3.is)
+
+pub write-loop-k-preserved {𝓁} : needs.write-loop-k-preserved-goal {𝓁}
+write-loop-k-preserved known = grind only (get_or-set-ne, known.loop-k.invariant, known.k-2.is)
+
+-- The letters come back: two lists of the same length with the same letter at each place.
+pub round_trip-returns-clause-letters {𝓁} : needs.round_trip-returns-clause-letters-goal {𝓁}
+round_trip-returns-clause-letters known =
+    let whole : known.read.result.0 ≡ length known.args.text.now = grind_qf in
+    ext_get_or 0 _ _ (grind lengths) λ i within.
+      grind (lengths, get_or-take, known.read.ensures.letters i, known.write.ensures.value.2 i)
